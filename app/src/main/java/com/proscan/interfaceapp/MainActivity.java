@@ -1736,6 +1736,30 @@ public class MainActivity extends Activity implements SensorEventListener {
         public void minimizeApp() { mainHandler.post(() -> moveTaskToBack(true)); }
 
         @JavascriptInterface
+        public boolean isRadioCurrentlyPlaying() {
+            return PriorityRadioEngine.isRadioPlaying();
+        }
+
+        @JavascriptInterface
+        public void confirmPowerOff() {
+            mainHandler.post(() -> {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Power Off ProScan?")
+                        .setMessage("Stop audio and close the app?")
+                        .setPositiveButton("Power Off", (d, w) -> {
+                            if (webView != null) {
+                                webView.evaluateJavascript("if(window.__performScannerPowerOff)window.__performScannerPowerOff();else if(window.AndroidApp)window.AndroidApp.exitApp();", null);
+                            } else {
+                                closeAndExitApp();
+                            }
+                        })
+                        .setNeutralButton("Minimize", (d, w) -> moveTaskToBack(true))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            });
+        }
+
+        @JavascriptInterface
         public void exitApp() { mainHandler.post(() -> closeAndExitApp()); }
     }
 
@@ -3140,74 +3164,56 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         js.append("      var exitBtn = document.createElement('button');\n");
         js.append("      exitBtn.id = 'btn-hardware-exit'; exitBtn.type = 'button';\n");
-        js.append("      exitBtn.title = '1 Tap: System Bars | 2 Taps: Minimize | Hold: Power ON/OFF';\n");
+        js.append("      exitBtn.title = 'Tap: Power ON / OFF (with confirmation)';\n");
         js.append("      exitBtn.innerHTML = '<div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">PWR</span>';\n");
         js.append("      ledsRight.appendChild(exitBtn);\n");
+        js.append("      function isAnyPowerOn() {\n");
+        js.append("        var radOn = Boolean(window.AndroidApp && window.AndroidApp.isRadioCurrentlyPlaying && window.AndroidApp.isRadioCurrentlyPlaying());\n");
+        js.append("        return (typeof isDisplayOn !== 'undefined' && isDisplayOn) || (typeof isConnected !== 'undefined' && isConnected) || radOn;\n");
+        js.append("      }\n");
         js.append("      window.__syncPwrGlowState = function() {\n");
-        js.append("        var anyOn = (typeof isDisplayOn !== 'undefined' && isDisplayOn) || (typeof isConnected !== 'undefined' && isConnected);\n");
-        js.append("        exitBtn.classList.toggle('active', Boolean(anyOn));\n");
+        js.append("        exitBtn.classList.toggle('active', Boolean(isAnyPowerOn()));\n");
         js.append("      };\n");
         js.append("      window.__syncPwrGlowState();\n");
         js.append("      setInterval(window.__syncPwrGlowState, 600);\n");
 
-        js.append("      var exHoldTimer = null, exSingleTapTimer = null, exLongFired = false, lastPwrTapMs = 0;\n");
-        js.append("      exitBtn.addEventListener('pointerdown', function() {\n");
-        js.append("        clearTimeout(exHoldTimer); exLongFired = false;\n");
-        js.append("        exHoldTimer = setTimeout(function() {\n");
-        js.append("          exHoldTimer = null; exLongFired = true;\n");
-        js.append("          clearTimeout(exSingleTapTimer); exSingleTapTimer = null;\n");
-        js.append("          var anyOn = (typeof isDisplayOn !== 'undefined' && isDisplayOn) || (typeof isConnected !== 'undefined' && isConnected);\n");
-        js.append("          if (!anyOn) {\n");
-        js.append("            if (navigator.vibrate) navigator.vibrate(40);\n");
-        js.append("            if (typeof isDisplayOn !== 'undefined' && !isDisplayOn && typeof toggleDisplay === 'function') {\n");
-        js.append("              toggleDisplay();\n");
-        js.append("            }\n");
-        js.append("            if (window.__setScannerAudioState) {\n");
-        js.append("              window.__setScannerAudioState(true);\n");
-        js.append("            }\n");
-        js.append("            window.__syncPwrGlowState();\n");
-        js.append("          } else {\n");
-        js.append("            if (navigator.vibrate) navigator.vibrate([45, 60, 55]);\n");
-        js.append("            if (window.__setScannerAudioState) window.__setScannerAudioState(false);\n");
-        js.append("            isDisplayOn = false;\n");
-        js.append("            window.__syncPwrGlowState();\n");
-        js.append("            var dBtn = document.getElementById('btn-disp-toggle'); if (dBtn) dBtn.classList.remove('active');\n");
-        js.append("            var dispEl = document.querySelector('.scanner-display');\n");
-        js.append("            var logWrap = document.querySelector('.log-wrapper');\n");
-        js.append("            var imgD = document.getElementById('custom-imgd'); if (imgD) imgD.classList.add('disconnected');\n");
-        js.append("            var imgF = document.getElementById('custom-imgf'); if (imgF) imgF.classList.add('disconnected');\n");
-        js.append("            var clk = document.getElementById('display-clock-hud'); if (clk) clk.classList.add('disconnected');\n");
-        js.append("            var bat = document.getElementById('scanner-bat-hud'); if (bat) bat.classList.add('disconnected');\n");
-        js.append("            document.documentElement.classList.add('tv-off', 'tv-shutting-down');\n");
-        js.append("            if (dispEl) dispEl.classList.add('tv-shutting-down');\n");
-        js.append("            if (logWrap) logWrap.classList.add('tv-shutting-down');\n");
-        js.append("            setTimeout(function() { if (window.AndroidApp) window.AndroidApp.exitApp(); }, 720);\n");
+        js.append("      window.__performScannerPowerOff = function() {\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate([45, 60, 55]);\n");
+        js.append("        if (window.__setScannerAudioState) window.__setScannerAudioState(false);\n");
+        js.append("        isDisplayOn = false;\n");
+        js.append("        window.__syncPwrGlowState();\n");
+        js.append("        var dBtn = document.getElementById('btn-disp-toggle'); if (dBtn) dBtn.classList.remove('active');\n");
+        js.append("        var dispEl = document.querySelector('.scanner-display');\n");
+        js.append("        var logWrap = document.querySelector('.log-wrapper');\n");
+        js.append("        var imgD = document.getElementById('custom-imgd'); if (imgD) imgD.classList.add('disconnected');\n");
+        js.append("        var imgF = document.getElementById('custom-imgf'); if (imgF) imgF.classList.add('disconnected');\n");
+        js.append("        var clk = document.getElementById('display-clock-hud'); if (clk) clk.classList.add('disconnected');\n");
+        js.append("        var bat = document.getElementById('scanner-bat-hud'); if (bat) bat.classList.add('disconnected');\n");
+        js.append("        document.documentElement.classList.add('tv-off', 'tv-shutting-down');\n");
+        js.append("        if (dispEl) dispEl.classList.add('tv-shutting-down');\n");
+        js.append("        if (logWrap) logWrap.classList.add('tv-shutting-down');\n");
+        js.append("        setTimeout(function() { if (window.AndroidApp) window.AndroidApp.exitApp(); }, 720);\n");
+        js.append("      };\n");
+
+        js.append("      exitBtn.addEventListener('click', function() {\n");
+        js.append("        if (!isAnyPowerOn()) {\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(35);\n");
+        js.append("          if (typeof isDisplayOn !== 'undefined' && !isDisplayOn && typeof toggleDisplay === 'function') {\n");
+        js.append("            toggleDisplay();\n");
         js.append("          }\n");
-        js.append("        }, 550);\n");
-        js.append("      });\n");
-        js.append("      exitBtn.addEventListener('pointerup', function() {\n");
-        js.append("        var wasShort = exHoldTimer !== null;\n");
-        js.append("        clearTimeout(exHoldTimer); exHoldTimer = null;\n");
-        js.append("        if (wasShort && !exLongFired) {\n");
-        js.append("          var now = Date.now();\n");
-        js.append("          if (now - lastPwrTapMs < 340) {\n");
-        js.append("            lastPwrTapMs = 0;\n");
-        js.append("            clearTimeout(exSingleTapTimer); exSingleTapTimer = null;\n");
-        js.append("            if (navigator.vibrate) navigator.vibrate(25);\n");
-        js.append("            if (window.AndroidApp && window.AndroidApp.minimizeApp) window.AndroidApp.minimizeApp();\n");
+        js.append("          if (window.__setScannerAudioState) {\n");
+        js.append("            window.__setScannerAudioState(true);\n");
+        js.append("          }\n");
+        js.append("          window.__syncPwrGlowState();\n");
+        js.append("        } else {\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(25);\n");
+        js.append("          if (window.AndroidApp && window.AndroidApp.confirmPowerOff) {\n");
+        js.append("            window.AndroidApp.confirmPowerOff();\n");
         js.append("          } else {\n");
-        js.append("            lastPwrTapMs = now;\n");
-        js.append("            clearTimeout(exSingleTapTimer);\n");
-        js.append("            exSingleTapTimer = setTimeout(function() {\n");
-        js.append("              exSingleTapTimer = null;\n");
-        js.append("              if (navigator.vibrate) navigator.vibrate(15);\n");
-        js.append("              if (window.AndroidApp && window.AndroidApp.showSystemBars) window.AndroidApp.showSystemBars();\n");
-        js.append("            }, 340);\n");
+        js.append("            window.__performScannerPowerOff();\n");
         js.append("          }\n");
         js.append("        }\n");
         js.append("      });\n");
-        js.append("      exitBtn.addEventListener('pointerleave', function() { clearTimeout(exHoldTimer); exHoldTimer = null; });\n");
-        js.append("      exitBtn.addEventListener('pointercancel', function() { clearTimeout(exHoldTimer); exHoldTimer = null; });\n");
         js.append("    }\n");
         js.append("  } catch (e) {}\n");
         js.append("})();");

@@ -1142,7 +1142,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      '</div>' +\n");
         js.append("      '<div class=\"top-leds-right\">' +\n");
         js.append("        '<button id=\"btn-player-lamp\" type=\"button\" title=\"Tap: Bedroom Lights | Hold: Setup Alexa Routine URL\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">LAMP</span></button>' +\n");
-        js.append("        '<button id=\"btn-player-exit\" type=\"button\" class=\"active\" title=\"Hold: Switch Off & Exit App | Double-Tap: System Bars\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">PWR</span></button>' +\n");
+        js.append("        '<button id=\"btn-player-exit\" type=\"button\" class=\"active\" title=\"Tap: Power Off (with confirmation)\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">PWR</span></button>' +\n");
         js.append("      '</div>';\n");
 
         js.append("    var ledBarsWrap = document.getElementById('sm-led-bars');\n");
@@ -1220,33 +1220,21 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    lampBtn.addEventListener('pointercancel', function() { clearTimeout(lpTimer); lpTimer = null; });\n");
 
         js.append("    var exBtn = document.getElementById('btn-player-exit');\n");
-        js.append("    var exHoldTimer = null, exLongFired = false, lastPwrTapMs = 0;\n");
-        js.append("    exBtn.addEventListener('pointerdown', function() {\n");
-        js.append("      clearTimeout(exHoldTimer); exLongFired = false;\n");
-        js.append("      exHoldTimer = setTimeout(function() {\n");
-        js.append("        exHoldTimer = null; exLongFired = true;\n");
-        js.append("        exBtn.classList.remove('active');\n");
-        js.append("        if (navigator.vibrate) navigator.vibrate([45, 60, 55]);\n");
-        js.append("        if (window.__stopAllRadioAndNativeAudio) window.__stopAllRadioAndNativeAudio();\n");
-        js.append("        document.documentElement.classList.add('tv-shutting-down');\n");
-        js.append("        setTimeout(function() { if (window.PlayerBridge && window.PlayerBridge.exitEntireApp) window.PlayerBridge.exitEntireApp(); }, 720);\n");
-        js.append("      }, 550);\n");
-        js.append("    });\n");
-        js.append("    exBtn.addEventListener('pointerup', function() {\n");
-        js.append("      var wasShort = exHoldTimer !== null; clearTimeout(exHoldTimer); exHoldTimer = null;\n");
-        js.append("      if (wasShort && !exLongFired) {\n");
-        js.append("        var now = Date.now();\n");
-        js.append("        if (now - lastPwrTapMs < 380) {\n");
-        js.append("          lastPwrTapMs = 0;\n");
-        js.append("          if (navigator.vibrate) navigator.vibrate(20);\n");
-        js.append("          if (window.PlayerBridge && window.PlayerBridge.showSystemBars) window.PlayerBridge.showSystemBars();\n");
-        js.append("        } else {\n");
-        js.append("          lastPwrTapMs = now;\n");
-        js.append("        }\n");
+        js.append("    window.__performPlayerPowerOff = function() {\n");
+        js.append("      exBtn.classList.remove('active');\n");
+        js.append("      if (navigator.vibrate) navigator.vibrate([45, 60, 55]);\n");
+        js.append("      if (window.__stopAllRadioAndNativeAudio) window.__stopAllRadioAndNativeAudio();\n");
+        js.append("      document.documentElement.classList.add('tv-shutting-down');\n");
+        js.append("      setTimeout(function() { if (window.PlayerBridge && window.PlayerBridge.exitEntireApp) window.PlayerBridge.exitEntireApp(); }, 720);\n");
+        js.append("    };\n");
+        js.append("    exBtn.addEventListener('click', function() {\n");
+        js.append("      if (navigator.vibrate) navigator.vibrate(25);\n");
+        js.append("      if (window.PlayerBridge && window.PlayerBridge.confirmPowerOff) {\n");
+        js.append("        window.PlayerBridge.confirmPowerOff();\n");
+        js.append("      } else {\n");
+        js.append("        window.__performPlayerPowerOff();\n");
         js.append("      }\n");
         js.append("    });\n");
-        js.append("    exBtn.addEventListener('pointerleave', function() { clearTimeout(exHoldTimer); exHoldTimer = null; });\n");
-        js.append("    exBtn.addEventListener('pointercancel', function() { clearTimeout(exHoldTimer); exHoldTimer = null; });\n");
         js.append("  }\n");
         /* Live Top S-Meter & RX/LOG LED Animator (Reacts to Both Broadcast Radio & Archive Tracks!) */
         js.append("  var smCarrierLvl = 0, smAudioLvl = 0, smPhase = 0;\n");
@@ -2637,6 +2625,25 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         @JavascriptInterface
         public void minimizeApp() {
             mainHandler.post(() -> moveTaskToBack(true));
+        }
+
+        @JavascriptInterface
+        public void confirmPowerOff() {
+            mainHandler.post(() -> {
+                new AlertDialog.Builder(PlayerActivity.this)
+                        .setTitle("Power Off ProScan?")
+                        .setMessage("Stop audio and close the app?")
+                        .setPositiveButton("Power Off", (d, w) -> {
+                            if (playerWeb != null) {
+                                playerWeb.evaluateJavascript("if(window.__performPlayerPowerOff)window.__performPlayerPowerOff();else if(window.PlayerBridge)window.PlayerBridge.exitEntireApp();", null);
+                            } else {
+                                exitEntireApp();
+                            }
+                        })
+                        .setNeutralButton("Minimize", (d, w) -> moveTaskToBack(true))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            });
         }
 
         @JavascriptInterface
