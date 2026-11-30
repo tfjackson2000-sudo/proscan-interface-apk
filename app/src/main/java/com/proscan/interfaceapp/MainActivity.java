@@ -1236,7 +1236,10 @@ public class MainActivity extends Activity implements SensorEventListener {
             root.put("sig_meter_style", prefs.getInt("sig_meter_style", 0));
             root.put("scanner_lite_on", prefs.getBoolean("scanner_lite_on", false));
             root.put("scanner_dsp_on", prefs.getBoolean("scanner_dsp_on", true));
-            root.put("archive_deck_idx", prefs.getInt("archive_deck_idx", 0));
+            int arcDeckPref = prefs.getInt("archive_deck_idx", 0);
+            int radDeckPref = prefs.getInt("radio_deck_idx", arcDeckPref);
+            root.put("archive_deck_idx", arcDeckPref);
+            root.put("radio_deck_idx", radDeckPref);
 
             JSONObject ws = (webStorageJson != null && !webStorageJson.trim().isEmpty())
                     ? new JSONObject(webStorageJson) : new JSONObject();
@@ -1244,18 +1247,40 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (!rad.isEmpty() && !ws.has("proscan_radio_stations_v3")) {
                 ws.put("proscan_radio_stations_v3", rad);
             }
+            String nativePresets = prefs.getString("saved_presets_json", "");
+            long nativePresetsTs = prefs.getLong("saved_presets_ts", 0L);
+            String incomingPresets = ws.optString("proscan_theme_presets_v1", "");
+            long incomingPresetsTs = 0L;
+            try { incomingPresetsTs = Long.parseLong(ws.optString("proscan_presets_ts_v1", "0")); } catch (Exception ignored) {}
+            if (!incomingPresets.isEmpty() && !"{}".equals(incomingPresets.trim())
+                    && (incomingPresetsTs >= nativePresetsTs || nativePresets.isEmpty() || "{}".equals(nativePresets.trim()))) {
+                nativePresets = incomingPresets;
+                nativePresetsTs = incomingPresetsTs > 0L ? incomingPresetsTs : System.currentTimeMillis();
+            }
+            if (!nativePresets.isEmpty() && !"{}".equals(nativePresets.trim())) {
+                ws.put("proscan_theme_presets_v1", nativePresets);
+                ws.put("proscan_presets_ts_v1", String.valueOf(nativePresetsTs));
+                root.put("saved_presets_json", nativePresets);
+                root.put("saved_presets_ts", nativePresetsTs);
+            }
             ws.put("proscan_voice_readout_v1", String.valueOf(prefs.getBoolean("voice_readout_on", false)));
             ws.put("proscan_sig_meter_style_v1", String.valueOf(prefs.getInt("sig_meter_style", 0)));
             ws.put("proscan_scanner_lite_v1", String.valueOf(prefs.getBoolean("scanner_lite_on", false)));
             ws.put("proscan_scanner_dsp_v1", String.valueOf(prefs.getBoolean("scanner_dsp_on", true)));
-            ws.put("proscan_deck_idx", String.valueOf(prefs.getInt("archive_deck_idx", 0)));
+            ws.put("proscan_deck_idx", String.valueOf(arcDeckPref));
+            ws.put("proscan_archive_deck_idx", String.valueOf(arcDeckPref));
+            ws.put("proscan_radio_deck_idx", String.valueOf(radDeckPref));
             root.put("web_storage", ws);
             byte[] bytes = root.toString(2).getBytes(StandardCharsets.UTF_8);
 
-            prefs.edit()
+            SharedPreferences.Editor saveEd = prefs.edit()
                     .putString("shared_web_storage", ws.toString())
-                    .putString("last_backup_json", root.toString())
-                    .apply();
+                    .putString("last_backup_json", root.toString());
+            if (!nativePresets.isEmpty() && !"{}".equals(nativePresets.trim())) {
+                saveEd.putString("saved_presets_json", nativePresets);
+                saveEd.putLong("saved_presets_ts", nativePresetsTs);
+            }
+            saveEd.apply();
 
             boolean written = false;
             if (Build.VERSION.SDK_INT >= 29) {
@@ -1378,8 +1403,30 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
             if (root.has("archive_deck_idx")) {
                 ed.putInt("archive_deck_idx", root.optInt("archive_deck_idx", 0));
+            } else if (webStorage != null && webStorage.has("proscan_archive_deck_idx")) {
+                try { ed.putInt("archive_deck_idx", Integer.parseInt(webStorage.optString("proscan_archive_deck_idx", "0"))); } catch (Exception ignored) {}
             } else if (webStorage != null && webStorage.has("proscan_deck_idx")) {
                 try { ed.putInt("archive_deck_idx", Integer.parseInt(webStorage.optString("proscan_deck_idx", "0"))); } catch (Exception ignored) {}
+            }
+            if (root.has("radio_deck_idx")) {
+                ed.putInt("radio_deck_idx", root.optInt("radio_deck_idx", 0));
+            } else if (webStorage != null && webStorage.has("proscan_radio_deck_idx")) {
+                try { ed.putInt("radio_deck_idx", Integer.parseInt(webStorage.optString("proscan_radio_deck_idx", "0"))); } catch (Exception ignored) {}
+            } else if (root.has("archive_deck_idx")) {
+                ed.putInt("radio_deck_idx", root.optInt("archive_deck_idx", 0));
+            }
+            String restoredPresets = root.optString("saved_presets_json", "");
+            if ((restoredPresets.isEmpty() || "{}".equals(restoredPresets.trim())) && webStorage != null) {
+                restoredPresets = webStorage.optString("proscan_theme_presets_v1", "");
+            }
+            if (!restoredPresets.isEmpty() && !"{}".equals(restoredPresets.trim())) {
+                long restoreTs = System.currentTimeMillis();
+                ed.putString("saved_presets_json", restoredPresets);
+                ed.putLong("saved_presets_ts", restoreTs);
+                if (webStorage != null) {
+                    webStorage.put("proscan_theme_presets_v1", restoredPresets);
+                    webStorage.put("proscan_presets_ts_v1", String.valueOf(restoreTs));
+                }
             }
             if (webStorage != null) {
                 if (webStorage.has("proscan_radio_stations_v3")) {
@@ -1682,10 +1729,32 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (ws.has("proscan_scanner_dsp_v1")) {
                     ed.putBoolean("scanner_dsp_on", !"false".equals(ws.optString("proscan_scanner_dsp_v1", "true")));
                 }
-                ws.put("proscan_deck_idx", String.valueOf(prefs.getInt("archive_deck_idx", 0)));
+                int arcDeckPref = prefs.getInt("archive_deck_idx", 0);
+                int radDeckPref = prefs.getInt("radio_deck_idx", arcDeckPref);
+                ws.put("proscan_deck_idx", String.valueOf(arcDeckPref));
+                ws.put("proscan_archive_deck_idx", String.valueOf(arcDeckPref));
+                ws.put("proscan_radio_deck_idx", String.valueOf(radDeckPref));
                 String rad = prefs.getString("radio_stations_json", "");
                 if (!rad.isEmpty() && !ws.has("proscan_radio_stations_v3")) {
                     ws.put("proscan_radio_stations_v3", rad);
+                }
+                String nativePresets = prefs.getString("saved_presets_json", "");
+                long nativePresetsTs = prefs.getLong("saved_presets_ts", 0L);
+                String inPresets = ws.optString("proscan_theme_presets_v1", "");
+                long inPresetsTs = 0L;
+                try { inPresetsTs = Long.parseLong(ws.optString("proscan_presets_ts_v1", "0")); } catch (Exception ignored) {}
+                if (!inPresets.isEmpty() && !"{}".equals(inPresets.trim())
+                        && (inPresetsTs > nativePresetsTs || nativePresets.isEmpty() || "{}".equals(nativePresets.trim()))) {
+                    long effectiveTs = inPresetsTs > 0L ? inPresetsTs : System.currentTimeMillis();
+                    ed.putString("saved_presets_json", inPresets);
+                    ed.putLong("saved_presets_ts", effectiveTs);
+                    ws.put("proscan_theme_presets_v1", inPresets);
+                    ws.put("proscan_presets_ts_v1", String.valueOf(effectiveTs));
+                    nativePresets = inPresets;
+                    nativePresetsTs = effectiveTs;
+                } else if (!nativePresets.isEmpty() && !"{}".equals(nativePresets.trim())) {
+                    ws.put("proscan_theme_presets_v1", nativePresets);
+                    ws.put("proscan_presets_ts_v1", String.valueOf(nativePresetsTs));
                 }
                 ed.putString("shared_web_storage", ws.toString());
 
@@ -1702,10 +1771,34 @@ public class MainActivity extends Activity implements SensorEventListener {
                 root.put("sig_meter_style", prefs.getInt("sig_meter_style", 0));
                 root.put("scanner_lite_on", prefs.getBoolean("scanner_lite_on", false));
                 root.put("scanner_dsp_on", prefs.getBoolean("scanner_dsp_on", true));
-                root.put("archive_deck_idx", prefs.getInt("archive_deck_idx", 0));
+                root.put("archive_deck_idx", arcDeckPref);
+                root.put("radio_deck_idx", radDeckPref);
+                if (!nativePresets.isEmpty() && !"{}".equals(nativePresets.trim())) {
+                    root.put("saved_presets_json", nativePresets);
+                    root.put("saved_presets_ts", nativePresetsTs);
+                }
                 root.put("web_storage", ws);
                 ed.putString("last_backup_json", root.toString()).apply();
             } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void saveNativePresets(final String presetsJson, final long ts) {
+            if (presetsJson == null || presetsJson.trim().isEmpty()) return;
+            long effectiveTs = ts > 0L ? ts : System.currentTimeMillis();
+            try {
+                SharedPreferences.Editor ed = prefs.edit();
+                ed.putString("saved_presets_json", presetsJson);
+                ed.putLong("saved_presets_ts", effectiveTs);
+                String curShared = prefs.getString("shared_web_storage", "{}");
+                JSONObject ws = (curShared != null && curShared.length() > 2) ? new JSONObject(curShared) : new JSONObject();
+                ws.put("proscan_theme_presets_v1", presetsJson);
+                ws.put("proscan_presets_ts_v1", String.valueOf(effectiveTs));
+                ed.putString("shared_web_storage", ws.toString());
+                ed.apply();
+            } catch (Exception ignored) {
+                prefs.edit().putString("saved_presets_json", presetsJson).putLong("saved_presets_ts", effectiveTs).apply();
+            }
         }
 
         @JavascriptInterface
@@ -1718,7 +1811,20 @@ public class MainActivity extends Activity implements SensorEventListener {
         public void autoSavePresetsJson(final String webStorageJson, final boolean notifyUser) {
             mainHandler.post(() -> {
                 if (webStorageJson != null && webStorageJson.length() > 10) {
-                    prefs.edit().putString("shared_web_storage", webStorageJson).apply();
+                    try {
+                        JSONObject ws = new JSONObject(webStorageJson);
+                        String pJson = ws.optString("proscan_theme_presets_v1", "");
+                        long pTs = 0L;
+                        try { pTs = Long.parseLong(ws.optString("proscan_presets_ts_v1", "0")); } catch (Exception ignored) {}
+                        SharedPreferences.Editor ed = prefs.edit().putString("shared_web_storage", webStorageJson);
+                        if (!pJson.isEmpty() && !"{}".equals(pJson.trim())) {
+                            ed.putString("saved_presets_json", pJson);
+                            ed.putLong("saved_presets_ts", pTs > 0L ? pTs : System.currentTimeMillis());
+                        }
+                        ed.apply();
+                    } catch (Exception ignored) {
+                        prefs.edit().putString("shared_web_storage", webStorageJson).apply();
+                    }
                 }
                 saveBackupJsonToDownloads(webStorageJson, notifyUser);
             });
@@ -1842,6 +1948,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void injectEnhancements() {
         String sharedStorage = prefs.getString("shared_web_storage", "");
         String safeShared = JSONObject.quote(sharedStorage);
+        String nativePresetsJson = prefs.getString("saved_presets_json", "");
+        String safeNativePresets = JSONObject.quote(nativePresetsJson);
+        long nativePresetsTs = prefs.getLong("saved_presets_ts", 0L);
         boolean wakePref = prefs.getBoolean("wake_lock_on", true);
         boolean pendingRestorePref = prefs.getBoolean("pending_backup_restore", false);
         boolean voicePref = prefs.getBoolean("voice_readout_on", false);
@@ -2731,6 +2840,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      window.__noJumpPresetsHooked = true;\n");
         js.append("      document.querySelectorAll('.numpad .btn[data-preset-slot]').forEach(function(oldBtn) {\n");
         js.append("        var btn = oldBtn.cloneNode(true);\n");
+        js.append("        btn.style.touchAction = 'none';\n");
+        js.append("        btn.style.webkitUserSelect = 'none';\n");
+        js.append("        btn.style.userSelect = 'none';\n");
         js.append("        oldBtn.parentNode.replaceChild(btn, oldBtn);\n");
         js.append("        var slot = btn.getAttribute('data-preset-slot');\n");
         js.append("        var scannerTarget = btn.getAttribute('data-scanner-btn');\n");
@@ -2787,13 +2899,31 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        var forceBackupRestore = ").append(pendingRestorePref).append(";\n");
         js.append("        var sharedRaw = ").append(safeShared).append(";\n");
         js.append("        var sharedObj = (sharedRaw && sharedRaw.length > 2) ? JSON.parse(sharedRaw) : {};\n");
-        js.append("        var localPresets = localStorage.getItem('proscan_theme_presets_v1');\n");
+        js.append("        var nativePresetsRaw = ").append(safeNativePresets).append(";\n");
+        js.append("        var nativePresetsTs = ").append(nativePresetsTs).append(";\n");
+        js.append("        var localPresets = localStorage.getItem('proscan_theme_presets_v1') || '';\n");
+        js.append("        var localPresetsTs = parseInt(localStorage.getItem('proscan_presets_ts_v1') || '0', 10) || 0;\n");
+        js.append("        var sharedPresetsRaw = (nativePresetsRaw && nativePresetsRaw.length > 2 && nativePresetsRaw !== '{}') ? nativePresetsRaw : (sharedObj['proscan_theme_presets_v1'] || '');\n");
+        js.append("        var sharedPresetsTs = Math.max(nativePresetsTs || 0, parseInt(sharedObj['proscan_presets_ts_v1'] || '0', 10) || 0);\n");
         js.append("        var localTs = parseInt(localStorage.getItem('proscan_last_look_ts_v1') || '0', 10) || 0;\n");
         js.append("        var sharedTs = parseInt(sharedObj['proscan_last_look_ts_v1'] || '0', 10) || 0;\n");
-        js.append("        if (forceBackupRestore || ((!localPresets || localPresets === '{}') && sharedObj['proscan_theme_presets_v1'])) {\n");
+        js.append("        if (forceBackupRestore) {\n");
         js.append("          Object.keys(sharedObj).forEach(function(k){ localStorage.setItem(k, sharedObj[k]); });\n");
-        js.append("        } else if (sharedTs > localTs && sharedObj['proscan_theme_presets_v1']) {\n");
-        js.append("          localStorage.setItem('proscan_theme_presets_v1', sharedObj['proscan_theme_presets_v1']);\n");
+        js.append("          if (sharedPresetsRaw && sharedPresetsRaw !== '{}') {\n");
+        js.append("            localStorage.setItem('proscan_theme_presets_v1', sharedPresetsRaw);\n");
+        js.append("            localStorage.setItem('proscan_presets_ts_v1', String(sharedPresetsTs || Date.now()));\n");
+        js.append("          }\n");
+        js.append("        } else {\n");
+        js.append("          if ((!localPresets || localPresets === '{}') && sharedPresetsRaw && sharedPresetsRaw !== '{}') {\n");
+        js.append("            Object.keys(sharedObj).forEach(function(k){ localStorage.setItem(k, sharedObj[k]); });\n");
+        js.append("            localStorage.setItem('proscan_theme_presets_v1', sharedPresetsRaw);\n");
+        js.append("            localStorage.setItem('proscan_presets_ts_v1', String(sharedPresetsTs || Date.now()));\n");
+        js.append("          } else if (sharedPresetsRaw && sharedPresetsRaw !== '{}' && (sharedPresetsTs >= localPresetsTs || (sharedPresetsTs === 0 && sharedTs > localTs))) {\n");
+        js.append("            localStorage.setItem('proscan_theme_presets_v1', sharedPresetsRaw);\n");
+        js.append("            if (sharedPresetsTs > 0) localStorage.setItem('proscan_presets_ts_v1', String(sharedPresetsTs));\n");
+        js.append("          } else if (localPresets && localPresets !== '{}' && localPresetsTs > sharedPresetsTs) {\n");
+        js.append("            if (window.AndroidApp && window.AndroidApp.saveNativePresets) window.AndroidApp.saveNativePresets(localPresets, localPresetsTs);\n");
+        js.append("          }\n");
         js.append("        }\n");
         js.append("        if (forceBackupRestore && window.AndroidApp && window.AndroidApp.clearPendingBackupRestore) window.AndroidApp.clearPendingBackupRestore();\n");
         js.append("        var chosenLookRaw = null;\n");
@@ -2872,7 +3002,17 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        } catch (e) {}\n");
         js.append("      };\n");
         js.append("      var origSave = window.savePresetToSlot;\n");
-        js.append("      window.savePresetToSlot = function(slot, snap) { origSave(slot, snap); window.__exportAllProscanStorage(false); };\n");
+        js.append("      window.savePresetToSlot = function(slot, snap) {\n");
+        js.append("        origSave(slot, snap);\n");
+        js.append("        var nowTs = Date.now();\n");
+        js.append("        var rawPresets = localStorage.getItem('proscan_theme_presets_v1') || '{}';\n");
+        js.append("        localStorage.setItem('proscan_presets_ts_v1', String(nowTs));\n");
+        js.append("        localStorage.setItem('proscan_last_look_ts_v1', String(nowTs));\n");
+        js.append("        if (window.AndroidApp && window.AndroidApp.saveNativePresets) {\n");
+        js.append("          window.AndroidApp.saveNativePresets(rawPresets, nowTs);\n");
+        js.append("        }\n");
+        js.append("        window.__exportAllProscanStorage(false);\n");
+        js.append("      };\n");
         js.append("    }\n");
         js.append("    var loginBtn = document.getElementById('proscan-login-open');\n");
         js.append("    var logoutBtn = document.getElementById('proscan-logout-button');\n");

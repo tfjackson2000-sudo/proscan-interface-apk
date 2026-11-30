@@ -842,7 +842,8 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         String safeStations = JSONObject.quote(savedStationsJson);
         boolean wakePref = prefs.getBoolean("wake_lock_on", true);
         int nativeMeterStyle = prefs.getInt("sig_meter_style", -1);
-        int nativeDeckIdx = prefs.getInt("archive_deck_idx", -1);
+        int nativeArchiveDeckIdx = prefs.getInt("archive_deck_idx", -1);
+        int nativeRadioDeckIdx = prefs.getInt("radio_deck_idx", -1);
         boolean openInRadio = "radio".equalsIgnoreCase(initialStartMode);
         String activeBgRadioUrl = JSONObject.quote(MainActivity.PriorityRadioEngine.getActiveStationUrl());
         boolean isBgRadioPlaying = MainActivity.PriorityRadioEngine.isRadioPlaying();
@@ -1048,15 +1049,40 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("  if (typeof decks !== 'undefined' && !decks.some(function(d){ return d.id === 'lite'; })) {\n");
         js.append("    decks.push({ id: 'lite', btn: 'DECK: LITE', hud: 'ARCHIVE // LITE LOG VIEW' });\n");
         js.append("  }\n");
-        js.append("  var nativeDeckPref = ").append(nativeDeckIdx).append(";\n");
-        js.append("  var savedDeckIdx = (nativeDeckPref >= 0) ? nativeDeckPref : (parseInt(localStorage.getItem('proscan_deck_idx') || '0', 10) || 0);\n");
+        js.append("  var nativeArchiveDeckPref = ").append(nativeArchiveDeckIdx).append(";\n");
+        js.append("  var nativeRadioDeckPref = ").append(nativeRadioDeckIdx).append(";\n");
+        js.append("  var savedArchiveDeckIdx = (nativeArchiveDeckPref >= 0) ? nativeArchiveDeckPref : (parseInt(localStorage.getItem('proscan_archive_deck_idx') || localStorage.getItem('proscan_deck_idx') || '0', 10) || 0);\n");
+        js.append("  var savedRadioDeckIdx = (nativeRadioDeckPref >= 0) ? nativeRadioDeckPref : (localStorage.getItem('proscan_radio_deck_idx') !== null ? (parseInt(localStorage.getItem('proscan_radio_deck_idx') || '0', 10) || 0) : savedArchiveDeckIdx);\n");
+        js.append("  window.__archiveDeckIdx = ((savedArchiveDeckIdx % decks.length) + decks.length) % decks.length;\n");
+        js.append("  window.__radioDeckIdx = ((savedRadioDeckIdx % decks.length) + decks.length) % decks.length;\n");
+        js.append("  var liteDeckInitIdx = decks.findIndex(function(d){ return d.id === 'lite'; });\n");
+        js.append("  window.__prevFullArchiveDeckIdx = (window.__archiveDeckIdx === liteDeckInitIdx) ? 0 : window.__archiveDeckIdx;\n");
+        js.append("  window.__prevFullRadioDeckIdx = (window.__radioDeckIdx === liteDeckInitIdx) ? 0 : window.__radioDeckIdx;\n");
         js.append("  if (typeof applyDeck === 'function') {\n");
         js.append("    var origApplyDeck = window.applyDeck;\n");
-        js.append("    window.applyDeck = function(idx) {\n");
+        js.append("    window.applyDeck = function(idx, skipSave) {\n");
         js.append("      origApplyDeck(idx);\n");
-        js.append("      try { if (window.PlayerBridge && window.PlayerBridge.setArchiveDeckPref) window.PlayerBridge.setArchiveDeckPref(deckIdx); } catch(e) {}\n");
+        js.append("      var curD = decks[deckIdx];\n");
+        js.append("      if (window.__isBroadcastRadioMode) {\n");
+        js.append("        var rHud = document.getElementById('deck-mode-hud');\n");
+        js.append("        if (rHud) rHud.innerText = (curD && curD.id === 'lite') ? 'BROADCAST // LITE VIEW' : 'BROADCAST // TUNER';\n");
+        js.append("        if (!skipSave) {\n");
+        js.append("          window.__radioDeckIdx = deckIdx;\n");
+        js.append("          if (curD && curD.id !== 'lite') window.__prevFullRadioDeckIdx = deckIdx;\n");
+        js.append("          localStorage.setItem('proscan_radio_deck_idx', String(deckIdx));\n");
+        js.append("          try { if (window.PlayerBridge && window.PlayerBridge.setRadioDeckPref) window.PlayerBridge.setRadioDeckPref(deckIdx); } catch(e) {}\n");
+        js.append("        }\n");
+        js.append("      } else {\n");
+        js.append("        if (!skipSave) {\n");
+        js.append("          window.__archiveDeckIdx = deckIdx;\n");
+        js.append("          if (curD && curD.id !== 'lite') window.__prevFullArchiveDeckIdx = deckIdx;\n");
+        js.append("          localStorage.setItem('proscan_archive_deck_idx', String(deckIdx));\n");
+        js.append("          localStorage.setItem('proscan_deck_idx', String(deckIdx));\n");
+        js.append("          try { if (window.PlayerBridge && window.PlayerBridge.setArchiveDeckPref) window.PlayerBridge.setArchiveDeckPref(deckIdx); } catch(e) {}\n");
+        js.append("        }\n");
+        js.append("      }\n");
         js.append("    };\n");
-        js.append("    applyDeck(savedDeckIdx);\n");
+        js.append("    applyDeck(").append(openInRadio ? "window.__radioDeckIdx" : "window.__archiveDeckIdx").append(", true);\n");
         js.append("  }\n");
 
         js.append("  var cycDeckBtn = document.getElementById('btn-cycle-deck');\n");
@@ -1072,9 +1098,11 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("        var liteIdx = decks.findIndex(function(d){ return d.id === 'lite'; });\n");
         js.append("        if (liteIdx !== -1) {\n");
         js.append("          if (deckIdx === liteIdx) {\n");
-        js.append("            applyDeck(window.__prevFullDeckIdx || 0);\n");
+        js.append("            var prevIdx = window.__isBroadcastRadioMode ? (window.__prevFullRadioDeckIdx || 0) : (window.__prevFullArchiveDeckIdx || 0);\n");
+        js.append("            applyDeck(prevIdx);\n");
         js.append("          } else {\n");
-        js.append("            window.__prevFullDeckIdx = deckIdx;\n");
+        js.append("            if (window.__isBroadcastRadioMode) window.__prevFullRadioDeckIdx = deckIdx;\n");
+        js.append("            else window.__prevFullArchiveDeckIdx = deckIdx;\n");
         js.append("            applyDeck(liteIdx);\n");
         js.append("          }\n");
         js.append("        }\n");
@@ -1823,7 +1851,8 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      if (window.__isBroadcastRadioMode) {\n");
         js.append("        if (navRowEl) navRowEl.classList.add('radio-mode-nav');\n");
         js.append("        if (swBtn) swBtn.innerText = 'ARCHIVE';\n");
-        js.append("        document.getElementById('deck-mode-hud').innerText = 'BROADCAST // TUNER';\n");
+        js.append("        if (typeof applyDeck === 'function') applyDeck(typeof window.__radioDeckIdx === 'number' ? window.__radioDeckIdx : deckIdx, true);\n");
+        js.append("        else document.getElementById('deck-mode-hud').innerText = 'BROADCAST // TUNER';\n");
         js.append("        if (hdr) hdr.style.setProperty('display', 'none', 'important');\n");
         js.append("        if (fRowEl) fRowEl.style.setProperty('display', 'none', 'important');\n");
         js.append("        if (cRowEl) cRowEl.style.setProperty('display', 'grid', 'important');\n");
@@ -1853,7 +1882,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      } else {\n");
         js.append("        if (navRowEl) navRowEl.classList.remove('radio-mode-nav');\n");
         js.append("        if (swBtn) swBtn.innerText = 'RADIO';\n");
-        js.append("        if (typeof applyDeck === 'function') applyDeck(deckIdx);\n");
+        js.append("        if (typeof applyDeck === 'function') applyDeck(typeof window.__archiveDeckIdx === 'number' ? window.__archiveDeckIdx : deckIdx, true);\n");
         js.append("        if (hdr) {\n");
         js.append("          hdr.style.setProperty('display', 'grid', 'important');\n");
         js.append("          hdr.style.gridTemplateColumns = '62px 52px 58px 34px 1fr';\n");
@@ -2488,6 +2517,11 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         @JavascriptInterface
         public void setArchiveDeckPref(final int idx) {
             prefs.edit().putInt("archive_deck_idx", Math.max(0, idx)).apply();
+        }
+
+        @JavascriptInterface
+        public void setRadioDeckPref(final int idx) {
+            prefs.edit().putInt("radio_deck_idx", Math.max(0, idx)).apply();
         }
 
         @JavascriptInterface

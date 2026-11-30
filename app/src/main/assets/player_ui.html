@@ -677,13 +677,14 @@
     setInterval(updateClock, 1000);
     updateClock();
 
-    /* 5 Mechanical Deck Styles */
+    /* 5 Mechanical Deck Styles + Lite Larger Screen */
     var decks = [
         { id: 'tape',  btn: 'DECK: TAPE',  hud: 'ARCHIVE // 80s TAPE' },
         { id: 'cd',    btn: 'DECK: CD',    hud: 'ARCHIVE // OPTICAL CD' },
         { id: 'vinyl', btn: 'DECK: VINYL', hud: 'ARCHIVE // TURNTABLE' },
         { id: 'reel',  btn: 'DECK: REEL',  hud: 'ARCHIVE // NAGRA REEL' },
-        { id: 'hack',  btn: 'DECK: HACK',  hud: 'SIGINT // INTERCEPT' }
+        { id: 'hack',  btn: 'DECK: HACK',  hud: 'SIGINT // INTERCEPT' },
+        { id: 'lite',  btn: 'DECK: LITE',  hud: 'ARCHIVE // LITE LOG VIEW' }
     ];
     var deckIdx = parseInt(localStorage.getItem('proscan_deck_idx') || '0', 10) || 0;
     function applyDeck(i) {
