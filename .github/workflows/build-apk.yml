@@ -60,19 +60,45 @@ jobs:
           gradle-version: '8.5'
           cache-disabled: true
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Decode Release Keystore (if configured)
+        id: keystore
+        env:
+          PROSCAN_KEYSTORE_B64: ${{ secrets.PROSCAN_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$PROSCAN_KEYSTORE_B64" ]; then
+            echo "$PROSCAN_KEYSTORE_B64" | tr -d '\r\n' | base64 -d > "$GITHUB_WORKSPACE/proscan-release.keystore"
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+            echo "ks_path=$GITHUB_WORKSPACE/proscan-release.keystore" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build APK
+        env:
+          PROSCAN_KEYSTORE_PATH: ${{ steps.keystore.outputs.ks_path }}
+          PROSCAN_KEYSTORE_PASSWORD: ${{ secrets.PROSCAN_KEYSTORE_PASSWORD }}
+          PROSCAN_KEY_ALIAS: ${{ secrets.PROSCAN_KEY_ALIAS }}
+          PROSCAN_KEY_PASSWORD: ${{ secrets.PROSCAN_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            gradle assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk dist/ProScan-Interface.apk
+          else
+            gradle assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk dist/ProScan-Interface.apk
+          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ProScan-Interface-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: dist/ProScan-Interface.apk
 
       - name: Publish Direct APK to Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
           name: Latest ProScan APK
-          body: "Tap app-debug.apk below under Assets to download & install directly!"
-          files: app/build/outputs/apk/debug/app-debug.apk
+          body: "Version 1.0.${{ github.run_number }} (Signed release: ${{ steps.keystore.outputs.has_keystore }}). Tap ProScan-Interface.apk below under Assets to download & update directly!"
+          files: dist/ProScan-Interface.apk

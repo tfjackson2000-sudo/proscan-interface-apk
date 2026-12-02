@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+def runNum = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+def ksPath = System.getenv("PROSCAN_KEYSTORE_PATH")
+def hasReleaseKeystore = ksPath != null && !ksPath.trim().isEmpty() && file(ksPath).exists()
+
 android {
     namespace 'com.proscan.interfaceapp'
     compileSdk 34
@@ -10,13 +14,27 @@ android {
         applicationId "com.proscan.interfaceapp"
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 100 + runNum
+        versionName "1.0.${runNum}"
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseKeystore) {
+                storeFile file(ksPath)
+                storePassword System.getenv("PROSCAN_KEYSTORE_PASSWORD") ?: "proscan123"
+                keyAlias System.getenv("PROSCAN_KEY_ALIAS") ?: "proscan"
+                keyPassword System.getenv("PROSCAN_KEY_PASSWORD") ?: (System.getenv("PROSCAN_KEYSTORE_PASSWORD") ?: "proscan123")
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
         }
     }
     compileOptions {

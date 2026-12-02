@@ -1226,6 +1226,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             JSONObject root = new JSONObject();
             root.put("local_url", prefs.getString("local_url", ""));
             root.put("tailscale_url", prefs.getString("tailscale_url", ""));
+            root.put("proscan_login_password", prefs.getString("proscan_login_password", ""));
             root.put("alexa_lamp_off_url", prefs.getString("alexa_lamp_off_url", ""));
             root.put("alexa_lamp_on_url", prefs.getString("alexa_lamp_on_url", ""));
             root.put("wake_lock_on", prefs.getBoolean("wake_lock_on", true));
@@ -1334,7 +1335,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
 
             if (showToast) {
-                Toast.makeText(this, "Saved IPs, Lamp & Presets to Downloads/proscan_presets_backup.json", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Saved IPs, Password, Lamp & Presets to Downloads/proscan_presets_backup.json", Toast.LENGTH_SHORT).show();
             }
         } catch (Exception e) {
             if (showToast) {
@@ -1358,6 +1359,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
             if (root.has("alexa_lamp_off_url") || root.has("alexa_lamp_on_url")) {
                 ed.putString("alexa_lamp_off_url", lampOff).putString("alexa_lamp_on_url", lampOn);
+            }
+            if (root.has("proscan_login_password")) {
+                ed.putString("proscan_login_password", root.optString("proscan_login_password", ""));
             }
             if (root.has("wake_lock_on")) {
                 userWakeLockEnabled = root.optBoolean("wake_lock_on", true);
@@ -1761,6 +1765,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 JSONObject root = new JSONObject();
                 root.put("local_url", prefs.getString("local_url", ""));
                 root.put("tailscale_url", prefs.getString("tailscale_url", ""));
+                root.put("proscan_login_password", prefs.getString("proscan_login_password", ""));
                 root.put("alexa_lamp_off_url", prefs.getString("alexa_lamp_off_url", ""));
                 root.put("alexa_lamp_on_url", prefs.getString("alexa_lamp_on_url", ""));
                 root.put("wake_lock_on", prefs.getBoolean("wake_lock_on", true));
@@ -1780,6 +1785,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                 root.put("web_storage", ws);
                 ed.putString("last_backup_json", root.toString()).apply();
             } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void saveProScanLoginPassword(final String pw) {
+            if (pw == null) return;
+            final String cleanPw = pw.trim();
+            prefs.edit().putString("proscan_login_password", cleanPw).apply();
+            mainHandler.post(() -> saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), false));
         }
 
         @JavascriptInterface
@@ -1951,6 +1964,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         String nativePresetsJson = prefs.getString("saved_presets_json", "");
         String safeNativePresets = JSONObject.quote(nativePresetsJson);
         long nativePresetsTs = prefs.getLong("saved_presets_ts", 0L);
+        String safeLoginPw = JSONObject.quote(prefs.getString("proscan_login_password", ""));
         boolean wakePref = prefs.getBoolean("wake_lock_on", true);
         boolean pendingRestorePref = prefs.getBoolean("pending_backup_restore", false);
         boolean voicePref = prefs.getBoolean("voice_readout_on", false);
@@ -3025,15 +3039,42 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      function isSuperUserLoggedIn() { return (document.body.innerText || '').indexOf('Logged In: Super User') !== -1; }\n");
         js.append("      function syncAuthBtnLabel() { newAuthBtn.textContent = isSuperUserLoggedIn() ? 'LOG OUT' : 'LOG IN'; }\n");
         js.append("      syncAuthBtnLabel(); setInterval(syncAuthBtnLabel, 1000);\n");
+        js.append("      window.__savedProscanLoginPw = ").append(safeLoginPw).append(";\n");
+        js.append("      var loginFormEl = document.getElementById('proscan-login-form');\n");
+        js.append("      if (loginFormEl && !loginFormEl.__pwSaveHooked) {\n");
+        js.append("        loginFormEl.__pwSaveHooked = true;\n");
+        js.append("        loginFormEl.addEventListener('submit', function() {\n");
+        js.append("          var pwInput = document.getElementById('proscan-password');\n");
+        js.append("          var val = pwInput ? String(pwInput.value || '').trim() : '';\n");
+        js.append("          if (val) {\n");
+        js.append("            window.__savedProscanLoginPw = val;\n");
+        js.append("            if (window.AndroidApp && window.AndroidApp.saveProScanLoginPassword) window.AndroidApp.saveProScanLoginPassword(val);\n");
+        js.append("          }\n");
+        js.append("        }, true);\n");
+        js.append("      }\n");
         js.append("      newAuthBtn.addEventListener('click', function() {\n");
         js.append("        if (isSuperUserLoggedIn()) {\n");
+        js.append("          try { sessionStorage.setItem('proscan_autologin_tried', '1'); } catch(e) {}\n");
         js.append("          var origOut = document.getElementById('input3'); if (origOut) origOut.click();\n");
         js.append("          var p = document.getElementById('proscan-login-panel'); if (p) p.hidden = true;\n");
         js.append("        } else {\n");
         js.append("          var p = document.getElementById('proscan-login-panel'); var pw = document.getElementById('proscan-password');\n");
+        js.append("          if (pw && !pw.value && window.__savedProscanLoginPw) pw.value = window.__savedProscanLoginPw;\n");
         js.append("          if (p) p.hidden = false; if (pw) pw.focus();\n");
         js.append("        }\n");
         js.append("      });\n");
+        js.append("      try {\n");
+        js.append("        if (window.__savedProscanLoginPw && !isSuperUserLoggedIn() && !sessionStorage.getItem('proscan_autologin_tried')) {\n");
+        js.append("          var ai1 = document.getElementById('input1'), ai2 = document.getElementById('input2');\n");
+        js.append("          if (ai1 && ai2) {\n");
+        js.append("            sessionStorage.setItem('proscan_autologin_tried', '1');\n");
+        js.append("            ai1.value = window.__savedProscanLoginPw;\n");
+        js.append("            ai1.dispatchEvent(new Event('input', { bubbles: true }));\n");
+        js.append("            ai1.dispatchEvent(new Event('change', { bubbles: true }));\n");
+        js.append("            ai2.click();\n");
+        js.append("          }\n");
+        js.append("        }\n");
+        js.append("      } catch(e) {}\n");
         js.append("      var archiveBtn = logoutBtn.cloneNode(true);\n");
         js.append("      archiveBtn.id = 'btn-open-player-app'; archiveBtn.textContent = 'ARCHIVE';\n");
         js.append("      var radioBtn = logoutBtn.cloneNode(true);\n");
