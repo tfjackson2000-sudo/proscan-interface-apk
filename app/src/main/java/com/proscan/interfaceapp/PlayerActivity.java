@@ -976,9 +976,23 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    '.btn-row-4{display:grid!important;grid-template-columns:1fr 1fr!important;gap:8px!important;height:44px!important;}' +\n");
         js.append("    '#btn-play, #btn-stop{font-size:14px!important;font-weight:900!important;letter-spacing:0.9px!important;}' +\n");
         js.append("    '#btn-prev, #btn-next{display:none!important;}' +\n");
-        js.append("    '.filter-row-archive{display:grid!important;grid-template-columns:1fr 84px!important;gap:6px!important;height:34px!important;}' +\n");
+        js.append("    '.filter-row-archive{display:grid!important;grid-template-columns:1fr 82px 64px!important;gap:5px!important;height:34px!important;}' +\n");
         js.append("    '#search-box{width:100%!important;height:100%!important;font-size:11px!important;}' +\n");
-        js.append("    '#btn-filter-unread{font-size:10.5px!important;font-weight:900!important;padding:2px 4px!important;letter-spacing:0.3px!important;}' +\n");
+        js.append("    '#btn-filter-unread, #btn-discovery-mode{font-size:10px!important;font-weight:900!important;padding:2px 3px!important;letter-spacing:0.2px!important;}' +\n");
+        js.append("    '.disc-card{display:flex;flex-direction:column;gap:3px;padding:6px 7px;border-bottom:1px solid var(--log-cell-border);font-family:\"JetBrains Mono\",monospace;font-size:10.5px;color:var(--log-text);cursor:pointer;text-align:left;}' +\n");
+        js.append("    '.disc-card.selected:not(.playing){outline:1px dashed var(--log-text,#38bdf8);background:rgba(0,0,0,0.18);}' +\n");
+        js.append("    '.disc-card.playing{background:var(--log-text)!important;color:var(--display-bg)!important;border-radius:4px;}' +\n");
+        js.append("    '.disc-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;}' +\n");
+        js.append("    '.disc-freq{font-weight:900;font-size:11.5px;letter-spacing:0.2px;}' +\n");
+        js.append("    '.disc-band{font-size:8.5px;font-weight:900;opacity:0.9;padding:1px 4px;border:1px solid var(--log-cell-border);border-radius:3px;}' +\n");
+        js.append("    '.disc-meta{font-size:9.5px;opacity:0.88;}' +\n");
+        js.append("    '.disc-new-tag{display:inline-block;padding:1px 4px;border-radius:3px;font-size:8.5px;font-weight:900;background:#f59e0b;color:#0b0f14;}' +\n");
+        js.append("    '.disc-acts{margin-left:auto;display:inline-flex;gap:4px;align-items:center;}' +\n");
+        js.append("    '.disc-pill{background:rgba(0,0,0,0.35);color:inherit;border:1px solid var(--log-cell-border);border-radius:4px;padding:2px 6px;font-family:\"JetBrains Mono\",monospace;font-size:9px;font-weight:900;cursor:pointer;}' +\n");
+        js.append("    '.disc-tr-list{display:flex;flex-direction:column;gap:2px;padding:2px 4px 1px 6px;border-top:1px dotted rgba(148,163,184,0.28);font-size:9.5px;font-style:italic;opacity:0.9;line-height:1.25;}' +\n");
+        js.append("    '.disc-tr-item{white-space:normal;word-break:break-word;}' +\n");
+        js.append("    '.disc-footer{padding:8px;text-align:center;font-family:\"JetBrains Mono\",monospace;font-size:9.5px;opacity:0.8;}' +\n");
+        js.append("    '.disc-footer button{margin-left:6px;background:rgba(0,0,0,0.35);color:var(--log-text);border:1px solid var(--log-cell-border);border-radius:4px;padding:2px 7px;font-family:inherit;font-size:9px;font-weight:900;}' +\n");
         js.append("    '.radio-crud-bar{display:none;grid-template-columns:2fr 1fr 1fr 1fr!important;gap:6px!important;height:34px!important;}' +\n");
         js.append("    '.radio-crud-bar .btn{font-size:10.5px!important;font-weight:900!important;padding:2px!important;}' +\n");
         js.append("    '#date-select, #btn-refresh, #btn-open-gdrive, #btn-mode-tts, #cont-status-hud, #btn-cc-toggle{display:none!important;}' +\n");
@@ -1468,10 +1482,42 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("  }\n");
 
         js.append("  window.__archiveFilterMode = 0;\n");
+        js.append("  window.__discoveryMode = false;\n");
+        js.append("  window.__discoveryFilterMode = 1;\n");
+        js.append("  window.__selectedDiscFreq = '';\n");
+        js.append("  window.__hiddenDiscFreqs = {};\n");
+        js.append("  try { window.__hiddenDiscFreqs = JSON.parse(localStorage.getItem('proscan_hidden_disc_freqs_v1') || '{}'); } catch(e) {}\n");
+        js.append("  window.__discoveryLogMap = {};\n");
+        js.append("  window.__knownDbFreqs = {};\n");
+        js.append("  window.__knownDbFreqList = [];\n");
+        js.append("  window.__knownDbCount = 0;\n");
+        js.append("  window.__syncPlayerFilterBar = function() {\n");
+        js.append("    var dBtn = document.getElementById('btn-discovery-mode');\n");
+        js.append("    var fBtn = document.getElementById('btn-filter-unread');\n");
+        js.append("    var hdrEl = document.querySelector('.screen-log-header');\n");
+        js.append("    if (dBtn) dBtn.classList.toggle('active', Boolean(window.__discoveryMode));\n");
+        js.append("    if (window.__discoveryMode) {\n");
+        js.append("      if (fBtn) { fBtn.innerText = (window.__discoveryFilterMode === 2) ? 'VOICE' : 'SEARCH'; fBtn.classList.toggle('active', window.__discoveryFilterMode === 2); }\n");
+        js.append("      if (hdrEl && !window.__isBroadcastRadioMode) hdrEl.style.setProperty('display', 'none', 'important');\n");
+        js.append("    } else {\n");
+        js.append("      if (fBtn) { var lbs = ['ALL', 'NEW', 'UNPLAY']; fBtn.innerText = lbs[window.__archiveFilterMode || 0]; fBtn.classList.toggle('active', (window.__archiveFilterMode || 0) !== 0); }\n");
+        js.append("      if (hdrEl && !window.__isBroadcastRadioMode) hdrEl.style.setProperty('display', 'grid', 'important');\n");
+        js.append("    }\n");
+        js.append("  };\n");
         js.append("  var fRow = document.getElementById('date-select').parentNode;\n");
         js.append("  if (fRow && !document.getElementById('radio-crud-row')) {\n");
         js.append("    fRow.className = 'filter-row-archive';\n");
         js.append("    var sBoxEl = document.getElementById('search-box');\n");
+        js.append("    var discBtn = document.getElementById('btn-discovery-mode');\n");
+        js.append("    if (!discBtn) {\n");
+        js.append("      discBtn = document.createElement('button');\n");
+        js.append("      discBtn.id = 'btn-discovery-mode';\n");
+        js.append("      discBtn.className = 'btn';\n");
+        js.append("      discBtn.type = 'button';\n");
+        js.append("      discBtn.innerText = 'DISCOVERY';\n");
+        js.append("      if (sBoxEl && sBoxEl.nextSibling) fRow.insertBefore(discBtn, sBoxEl.nextSibling);\n");
+        js.append("      else fRow.appendChild(discBtn);\n");
+        js.append("    }\n");
         js.append("    var fltBtn = document.getElementById('btn-filter-unread');\n");
         js.append("    if (!fltBtn) {\n");
         js.append("      fltBtn = document.createElement('button');\n");
@@ -1479,18 +1525,31 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      fltBtn.className = 'btn';\n");
         js.append("      fltBtn.type = 'button';\n");
         js.append("      fltBtn.innerText = 'ALL';\n");
-        js.append("      if (sBoxEl && sBoxEl.nextSibling) {\n");
-        js.append("        fRow.insertBefore(fltBtn, sBoxEl.nextSibling);\n");
+        js.append("      if (discBtn && discBtn.nextSibling) {\n");
+        js.append("        fRow.insertBefore(fltBtn, discBtn.nextSibling);\n");
         js.append("      } else {\n");
         js.append("        fRow.appendChild(fltBtn);\n");
         js.append("      }\n");
         js.append("    }\n");
+        js.append("    discBtn.addEventListener('click', function() {\n");
+        js.append("      if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("      window.__discoveryMode = !window.__discoveryMode;\n");
+        js.append("      window.__selectedDiscFreq = '';\n");
+        js.append("      if (window.__discoveryMode) {\n");
+        js.append("        window.__discoveryFilterMode = 1;\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.fetchDiscoveryMeta) window.PlayerBridge.fetchDiscoveryMeta();\n");
+        js.append("      }\n");
+        js.append("      window.__syncPlayerFilterBar();\n");
+        js.append("      window.renderPlaylist();\n");
+        js.append("    });\n");
         js.append("    fltBtn.addEventListener('click', function() {\n");
         js.append("      if (navigator.vibrate) navigator.vibrate(20);\n");
-        js.append("      window.__archiveFilterMode = (window.__archiveFilterMode + 1) % 3;\n");
-        js.append("      var labels = ['ALL', 'NEW', 'UNPLAY'];\n");
-        js.append("      fltBtn.innerText = labels[window.__archiveFilterMode];\n");
-        js.append("      fltBtn.classList.toggle('active', window.__archiveFilterMode !== 0);\n");
+        js.append("      if (window.__discoveryMode) {\n");
+        js.append("        window.__discoveryFilterMode = (window.__discoveryFilterMode === 1) ? 2 : 1;\n");
+        js.append("      } else {\n");
+        js.append("        window.__archiveFilterMode = (window.__archiveFilterMode + 1) % 3;\n");
+        js.append("      }\n");
+        js.append("      window.__syncPlayerFilterBar();\n");
         js.append("      window.renderPlaylist();\n");
         js.append("    });\n");
 
@@ -1950,6 +2009,141 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    } catch(e) {}\n");
         js.append("  };\n");
 
+        js.append("  function discEsc(s) { return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }\n");
+        js.append("  function classifyUkBand(fStr) {\n");
+        js.append("    var f = parseFloat(fStr);\n");
+        js.append("    if (!isFinite(f)) return 'RF BAND';\n");
+        js.append("    if (f >= 26.9 && f <= 28.0) return 'CB 27MHz';\n");
+        js.append("    if (f >= 66 && f < 88) return 'VHF LOW';\n");
+        js.append("    if (f >= 108 && f <= 137.05) return 'AIRBAND';\n");
+        js.append("    if (f >= 144 && f <= 146.05) return '2M HAM';\n");
+        js.append("    if (f >= 156 && f <= 162.1) return 'MARINE';\n");
+        js.append("    if (f > 162.1 && f <= 174.5) return 'VHF BIZ';\n");
+        js.append("    if (f >= 225 && f <= 400) return 'MIL AIR';\n");
+        js.append("    if (f >= 430 && f <= 440) return '70CM HAM';\n");
+        js.append("    if (f >= 446.0 && f <= 446.25) return 'PMR446';\n");
+        js.append("    if (f >= 440 && f <= 470.5) return 'UHF BIZ';\n");
+        js.append("    return 'RF BAND';\n");
+        js.append("  }\n");
+        js.append("  function isUnknownSearchName(nm, fq) {\n");
+        js.append("    var s = String(nm || '').trim();\n");
+        js.append("    if (!s || s === '---' || s.toLowerCase() === 'unknown') return true;\n");
+        js.append("    var sl = s.toLowerCase(), fl = String(fq || '').trim().toLowerCase();\n");
+        js.append("    if (fl && sl === fl) return true;\n");
+        js.append("    if (/^\\d+(\\.\\d+)?\\s*(mhz|khz)?$/i.test(s)) return true;\n");
+        js.append("    return /(search|srch|custom|limit|close\\s*call|service|quick|band\\s*\\d)/i.test(s);\n");
+        js.append("  }\n");
+        js.append("  function findSavedDbChannel(fqStr) {\n");
+        js.append("    if (!window.__knownDbCount) return null;\n");
+        js.append("    var num = parseFloat(fqStr);\n");
+        js.append("    if (!isFinite(num) || num <= 0) return null;\n");
+        js.append("    var k4 = num.toFixed(4);\n");
+        js.append("    if (Object.prototype.hasOwnProperty.call(window.__knownDbFreqs, k4)) return { name: window.__knownDbFreqs[k4] || '', key: k4 };\n");
+        js.append("    for (var i = 0; i < window.__knownDbFreqList.length; i++) {\n");
+        js.append("      if (Math.abs(window.__knownDbFreqList[i].mhz - num) <= 0.00105) return { name: window.__knownDbFreqList[i].name || '', key: k4 };\n");
+        js.append("    }\n");
+        js.append("    return null;\n");
+        js.append("  }\n");
+        js.append("  window.__onNativeDiscoveryMeta = function(knownJsonStr, historyText) {\n");
+        js.append("    try {\n");
+        js.append("      if (knownJsonStr && knownJsonStr.length > 2) {\n");
+        js.append("        var obj = JSON.parse(knownJsonStr);\n");
+        js.append("        if (obj && obj.freqs) {\n");
+        js.append("          window.__knownDbFreqs = obj.freqs;\n");
+        js.append("          window.__knownDbFreqList = [];\n");
+        js.append("          Object.keys(obj.freqs).forEach(function(k) {\n");
+        js.append("            var m = parseFloat(k);\n");
+        js.append("            if (isFinite(m) && m > 0) window.__knownDbFreqList.push({ mhz: m, name: obj.freqs[k] || '' });\n");
+        js.append("          });\n");
+        js.append("          window.__knownDbCount = window.__knownDbFreqList.length;\n");
+        js.append("        }\n");
+        js.append("      }\n");
+        js.append("    } catch(e) {}\n");
+        js.append("    try {\n");
+        js.append("      if (historyText && historyText.toLowerCase().indexOf('<html') === -1) {\n");
+        js.append("        var lines = historyText.trim().split('\\n');\n");
+        js.append("        var map = {};\n");
+        js.append("        for (var i = 0; i < lines.length; i++) {\n");
+        js.append("          var l = lines[i].trim();\n");
+        js.append("          if ((l.indexOf(',') === -1 && l.indexOf('\\t') === -1) || l.toLowerCase().indexOf('frequency') === 0) continue;\n");
+        js.append("          if (l.indexOf('00:00:00') !== -1 || l.indexOf('00:00:01') !== -1) continue;\n");
+        js.append("          var p = l.split(',');\n");
+        js.append("          if (p.length < 5) continue;\n");
+        js.append("          var fq = (p[0] || '').trim(), tn = (p[1] || '').trim(), nm = (p[p.length - 1] || '').trim(), tr = '';\n");
+        js.append("          if (!fq || fq === '---') continue;\n");
+        js.append("          for (var j = 0; j < p.length; j++) {\n");
+        js.append("            var v = p[j].trim();\n");
+        js.append("            if (/^\\d{1,4}[\\/\\-]\\d{1,2}[\\/\\-]\\d{1,4}\\s+\\d{1,2}:\\d{2}(:\\d{2})?$/.test(v)) tr = v;\n");
+        js.append("          }\n");
+        js.append("          var tp = tr.split(' '), tm = tp.length > 1 ? tp[tp.length - 1] : '';\n");
+        js.append("          var entry = map[fq];\n");
+        js.append("          if (!entry) { entry = { tone: '', logHits: 0, lastTime: '', logName: '', hasKnownName: false, sortKey: '' }; map[fq] = entry; }\n");
+        js.append("          entry.logHits++;\n");
+        js.append("          if (tn && tn !== '---' && tn.toLowerCase() !== 'none' && tn.toLowerCase() !== 'search') entry.tone = tn;\n");
+        js.append("          if (tm) entry.lastTime = tm;\n");
+        js.append("          if (nm && !isUnknownSearchName(nm, fq)) { entry.logName = nm; entry.hasKnownName = true; }\n");
+        js.append("          else if (!entry.logName && nm) entry.logName = nm;\n");
+        js.append("          if (tr) entry.sortKey = tr;\n");
+        js.append("        }\n");
+        js.append("        window.__discoveryLogMap = map;\n");
+        js.append("      }\n");
+        js.append("    } catch(e) {}\n");
+        js.append("    if (!window.__isBroadcastRadioMode && window.__discoveryMode) window.renderPlaylist();\n");
+        js.append("  };\n");
+        js.append("  function buildDiscoveryGroups() {\n");
+        js.append("    var byFreq = {};\n");
+        js.append("    for (var i = 0; i < allRecs.length; i++) {\n");
+        js.append("      var r = allRecs[i], k = r.fileId || r.fileName;\n");
+        js.append("      if (window.__deletedDriveIds && (window.__deletedDriveIds[k] || window.__deletedDriveIds[r.fileName])) continue;\n");
+        js.append("      var fq = (r.freq || '').trim();\n");
+        js.append("      if (!fq || fq === '---.----' || fq === '---') continue;\n");
+        js.append("      if (window.__hiddenDiscFreqs && window.__hiddenDiscFreqs[fq]) continue;\n");
+        js.append("      var g = byFreq[fq];\n");
+        js.append("      if (!g) { g = { freq: fq, band: classifyUkBand(fq), tone: '', clips: [], transcripts: [], seenTr: {}, voiceCount: 0, logHits: 0, hasKnownName: false, displayName: '', lastTime: '', sortKey: '' }; byFreq[fq] = g; }\n");
+        js.append("      g.clips.push(r);\n");
+        js.append("      if (!isUnknownSearchName(r.name, fq)) { g.hasKnownName = true; if (!g.displayName) g.displayName = r.name; }\n");
+        js.append("      else if (!g.displayName && r.name) g.displayName = r.name;\n");
+        js.append("      if (r.transcript && r.transcript.trim()) {\n");
+        js.append("        g.voiceCount++;\n");
+        js.append("        var tc = r.transcript.trim(), tk = tc.toLowerCase();\n");
+        js.append("        if (!g.seenTr[tk] && g.transcripts.length < 4) { g.seenTr[tk] = true; g.transcripts.push(tc); }\n");
+        js.append("      }\n");
+        js.append("      if (!g.sortKey || (r.sortKey && r.sortKey > g.sortKey)) { g.sortKey = r.sortKey || ''; g.lastTime = r.timeStr || ''; }\n");
+        js.append("    }\n");
+        js.append("    Object.keys(window.__discoveryLogMap || {}).forEach(function(fq) {\n");
+        js.append("      if (window.__hiddenDiscFreqs && window.__hiddenDiscFreqs[fq]) return;\n");
+        js.append("      var lm = window.__discoveryLogMap[fq], g = byFreq[fq];\n");
+        js.append("      if (!g) { g = { freq: fq, band: classifyUkBand(fq), tone: '', clips: [], transcripts: [], seenTr: {}, voiceCount: 0, logHits: 0, hasKnownName: false, displayName: '', lastTime: '', sortKey: '' }; byFreq[fq] = g; }\n");
+        js.append("      if (lm.tone && !g.tone) g.tone = lm.tone;\n");
+        js.append("      g.logHits = Math.max(g.logHits, lm.logHits || 0);\n");
+        js.append("      if (lm.hasKnownName) { g.hasKnownName = true; if (!g.displayName || isUnknownSearchName(g.displayName, fq)) g.displayName = lm.logName; }\n");
+        js.append("      else if (!g.displayName && lm.logName) g.displayName = lm.logName;\n");
+        js.append("      if (!g.lastTime && lm.lastTime) g.lastTime = lm.lastTime;\n");
+        js.append("      if (!g.sortKey && lm.sortKey) g.sortKey = lm.sortKey;\n");
+        js.append("    });\n");
+        js.append("    var q = (document.getElementById('search-box').value || '').trim().toLowerCase();\n");
+        js.append("    var out = [];\n");
+        js.append("    Object.keys(byFreq).forEach(function(fq) {\n");
+        js.append("      var g = byFreq[fq];\n");
+        js.append("      var savedDb = findSavedDbChannel(fq);\n");
+        js.append("      if (savedDb) { g.hasKnownName = true; if (savedDb.name && (!g.displayName || isUnknownSearchName(g.displayName, fq))) g.displayName = savedDb.name; }\n");
+        js.append("      g.hits = Math.max(g.clips.length, g.logHits, 1);\n");
+        js.append("      g.isUnknown = !g.hasKnownName;\n");
+        js.append("      if (!g.isUnknown) return;\n");
+        js.append("      if (window.__discoveryFilterMode === 2 && g.voiceCount === 0) return;\n");
+        js.append("      g.latestClip = null;\n");
+        js.append("      for (var ci = 0; ci < g.clips.length; ci++) { if (g.clips[ci].transcript && g.clips[ci].transcript.trim()) { g.latestClip = g.clips[ci]; break; } }\n");
+        js.append("      if (!g.latestClip && g.clips.length) g.latestClip = g.clips[0];\n");
+        js.append("      if (q) {\n");
+        js.append("        var hay = (g.freq + ' ' + g.band + ' ' + g.tone + ' ' + g.displayName + ' new search ' + g.transcripts.join(' ')).toLowerCase();\n");
+        js.append("        if (hay.indexOf(q) === -1) return;\n");
+        js.append("      }\n");
+        js.append("      out.push(g);\n");
+        js.append("    });\n");
+        js.append("    out.sort(function(a, b) { if (b.sortKey !== a.sortKey) return b.sortKey.localeCompare(a.sortKey); return b.hits - a.hits; });\n");
+        js.append("    return out;\n");
+        js.append("  }\n");
+
         js.append("  var prevRecCountForLogLed = -1;\n");
         js.append("  window.renderPlaylist = function() {\n");
         js.append("    var box = document.getElementById('playlist-box');\n");
@@ -1984,6 +2178,80 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      if (lLed) { lLed.classList.add('active'); setTimeout(function(){ lLed.classList.remove('active'); }, 1800); }\n");
         js.append("    }\n");
         js.append("    prevRecCountForLogLed = allRecs.length;\n");
+
+        js.append("    if (window.__syncPlayerFilterBar) window.__syncPlayerFilterBar();\n");
+        js.append("    if (window.__discoveryMode) {\n");
+        js.append("      var groups = buildDiscoveryGroups();\n");
+        js.append("      var hidCnt = Object.keys(window.__hiddenDiscFreqs || {}).length;\n");
+        js.append("      var dbTag = window.__knownDbCount ? (' • ' + window.__knownDbCount + ' DB') : '';\n");
+        js.append("      document.getElementById('rec-count-hud').innerText = groups.length + ' NEW' + dbTag;\n");
+        js.append("      filteredRecs = [];\n");
+        js.append("      var discPlayMap = {};\n");
+        js.append("      for (var gi = 0; gi < groups.length; gi++) {\n");
+        js.append("        if (groups[gi].latestClip) { discPlayMap[groups[gi].freq] = filteredRecs.length; filteredRecs.push(groups[gi].latestClip); }\n");
+        js.append("      }\n");
+        js.append("      if (!groups.length) {\n");
+        js.append("        var em = (window.__discoveryFilterMode === 2) ? 'No unsaved frequencies with voice transcripts yet. Tap VOICE to switch back to SEARCH.' : ('No unsaved/new frequencies yet (' + (window.__knownDbCount ? (window.__knownDbCount + ' ProScan DB freqs excluded') : 'all recent hits are already known') + '). Run a Custom/Limit Search to discover new channels.');\n");
+        js.append("        box.innerHTML = '<div style=\"padding:16px;text-align:center;opacity:0.7;font-size:10px;font-family:monospace;\">' + em + '</div>' + (hidCnt ? ('<div class=\"disc-footer\">Hidden frequencies: ' + hidCnt + '<button type=\"button\" id=\"disc-unhide-all\">SHOW ALL</button></div>') : '');\n");
+        js.append("        var ub0 = document.getElementById('disc-unhide-all');\n");
+        js.append("        if (ub0) ub0.onclick = function() { window.__hiddenDiscFreqs = {}; localStorage.setItem('proscan_hidden_disc_freqs_v1', '{}'); window.renderPlaylist(); };\n");
+        js.append("        return;\n");
+        js.append("      }\n");
+        js.append("      var dHtml = '';\n");
+        js.append("      for (var di = 0; di < groups.length; di++) {\n");
+        js.append("        var dg = groups[di];\n");
+        js.append("        var pIdx = (discPlayMap[dg.freq] !== undefined) ? discPlayMap[dg.freq] : -1;\n");
+        js.append("        var cKey = dg.latestClip ? (dg.latestClip.fileId || dg.latestClip.fileName) : '';\n");
+        js.append("        var isPlC = Boolean(cKey && cKey === window.__activePlayingRecordKey && isPlayingNow);\n");
+        js.append("        var isSelC = (dg.freq === window.__selectedDiscFreq);\n");
+        js.append("        var clsC = (isPlC ? 'playing ' : '') + (isSelC ? 'selected' : '');\n");
+        js.append("        var hitTxt = '×' + dg.hits + (dg.voiceCount ? (' (' + dg.voiceCount + 'v)') : '');\n");
+        js.append("        var toneTxt = dg.tone ? (' • ' + discEsc(dg.tone)) : '';\n");
+        js.append("        var playP = (pIdx !== -1) ? ('<button type=\"button\" class=\"disc-pill\" data-act=\"play\" data-pidx=\"' + pIdx + '\" data-fq=\"' + discEsc(dg.freq) + '\">&#9654;</button>') : '';\n");
+        js.append("        var clipsP = dg.clips.length ? ('<button type=\"button\" class=\"disc-pill\" data-act=\"clips\" data-fq=\"' + discEsc(dg.freq) + '\">CLIPS(' + dg.clips.length + ')</button>') : '';\n");
+        js.append("        var hideP = '<button type=\"button\" class=\"disc-pill\" data-act=\"hide\" data-fq=\"' + discEsc(dg.freq) + '\">&#10005;</button>';\n");
+        js.append("        var trBlk = dg.transcripts.length ? ('<div class=\"disc-tr-list\">' + dg.transcripts.map(function(t){ return '<div class=\"disc-tr-item\">\"' + discEsc(t) + '\"</div>'; }).join('') + '</div>') : '';\n");
+        js.append("        dHtml += '<div class=\"disc-card ' + clsC + '\" data-fq=\"' + discEsc(dg.freq) + '\" data-pidx=\"' + pIdx + '\">' +\n");
+        js.append("          '<div class=\"disc-top\"><span class=\"disc-freq\">' + discEsc(dg.freq) + '</span><span class=\"disc-band\">' + discEsc(dg.band) + '</span><span class=\"disc-new-tag\">NEW</span><span class=\"disc-meta\">' + discEsc(hitTxt) + toneTxt + (dg.lastTime ? (' • ' + discEsc(dg.lastTime)) : '') + '</span><span class=\"disc-acts\">' + playP + clipsP + hideP + '</span></div>' + trBlk + '</div>';\n");
+        js.append("      }\n");
+        js.append("      if (hidCnt) dHtml += '<div class=\"disc-footer\">Hidden birdies/noise: ' + hidCnt + '<button type=\"button\" id=\"disc-unhide-all\">SHOW ALL</button></div>';\n");
+        js.append("      box.innerHTML = dHtml; box.scrollTop = prevScroll;\n");
+        js.append("      var ub1 = document.getElementById('disc-unhide-all');\n");
+        js.append("      if (ub1) ub1.onclick = function() { window.__hiddenDiscFreqs = {}; localStorage.setItem('proscan_hidden_disc_freqs_v1', '{}'); window.renderPlaylist(); };\n");
+        js.append("      box.querySelectorAll('.disc-pill').forEach(function(btn) {\n");
+        js.append("        btn.addEventListener('click', function(ev) {\n");
+        js.append("          ev.stopPropagation();\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(15);\n");
+        js.append("          var act = btn.getAttribute('data-act'), fq = btn.getAttribute('data-fq');\n");
+        js.append("          if (act === 'play') {\n");
+        js.append("            window.__selectedDiscFreq = fq;\n");
+        js.append("            var pi = parseInt(btn.getAttribute('data-pidx'), 10);\n");
+        js.append("            if (pi >= 0 && pi < filteredRecs.length) playIndex(pi);\n");
+        js.append("          } else if (act === 'clips') {\n");
+        js.append("            window.__discoveryMode = false;\n");
+        js.append("            var sb = document.getElementById('search-box'); if (sb) sb.value = fq;\n");
+        js.append("            window.__syncPlayerFilterBar();\n");
+        js.append("            window.renderPlaylist();\n");
+        js.append("          } else if (act === 'hide') {\n");
+        js.append("            window.__hiddenDiscFreqs[fq] = true;\n");
+        js.append("            localStorage.setItem('proscan_hidden_disc_freqs_v1', JSON.stringify(window.__hiddenDiscFreqs));\n");
+        js.append("            document.getElementById('track-main-readout').innerText = 'HIDDEN FREQ: ' + fq;\n");
+        js.append("            window.renderPlaylist();\n");
+        js.append("          }\n");
+        js.append("        });\n");
+        js.append("      });\n");
+        js.append("      box.querySelectorAll('.disc-card').forEach(function(card) {\n");
+        js.append("        card.addEventListener('click', function() {\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(15);\n");
+        js.append("          var fq = card.getAttribute('data-fq'), pi = parseInt(card.getAttribute('data-pidx'), 10);\n");
+        js.append("          window.__selectedDiscFreq = fq;\n");
+        js.append("          if (pi >= 0 && pi < filteredRecs.length) window.selectIndexOnly(pi);\n");
+        js.append("          else { curIdx = -1; document.getElementById('track-main-readout').innerText = 'DISCOVERY: ' + fq + ' (LOG HIT ONLY)'; }\n");
+        js.append("          box.querySelectorAll('.disc-card').forEach(function(c){ c.classList.toggle('selected', c.getAttribute('data-fq') === fq); });\n");
+        js.append("        });\n");
+        js.append("      });\n");
+        js.append("      return;\n");
+        js.append("    }\n");
 
         js.append("    var q = (document.getElementById('search-box').value || '').trim().toLowerCase();\n");
         js.append("    var fMode = window.__archiveFilterMode || 0;\n");
@@ -2125,6 +2393,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
 
         js.append("  var sBox = document.getElementById('search-box');\n");
         js.append("  if (sBox) sBox.addEventListener('input', function() { window.renderPlaylist(); });\n");
+        js.append("  if (window.PlayerBridge && window.PlayerBridge.fetchDiscoveryMeta) window.PlayerBridge.fetchDiscoveryMeta();\n");
 
         if (openInRadio) {
             js.append("  window.setAppMode(true, true);\n");
@@ -2444,9 +2713,84 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                 .setNegativeButton("Cancel", null)
                 .show();
     }
+    private volatile boolean isFetchingDiscoveryMeta = false;
+
+    private String fetchSmallHttpText(String urlStr, String rangeHeader, int connectMs, int readMs) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL(urlStr);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
+            conn.setUseCaches(false);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            if (rangeHeader != null && !rangeHeader.isEmpty()) {
+                conn.setRequestProperty("Range", rangeHeader);
+            }
+            int code = conn.getResponseCode();
+            if (code == 200 || code == 206) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                if (code == 206) br.readLine();
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line).append("\n");
+                }
+                br.close();
+                return sb.toString();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+            }
+        }
+        return "";
+    }
+
     public class PlayerBridge {
         @JavascriptInterface
         public String getServerUrl() { return serverBaseUrl; }
+
+        @JavascriptInterface
+        public void fetchDiscoveryMeta() {
+            if (isFetchingDiscoveryMeta) return;
+            isFetchingDiscoveryMeta = true;
+            new Thread(() -> {
+                try {
+                    String base = serverBaseUrl;
+                    if (base == null || base.isEmpty()) {
+                        base = prefs.getString("local_url", "");
+                        if (base.isEmpty()) base = prefs.getString("tailscale_url", "");
+                    }
+                    String cleanBase = base != null ? base.replaceAll("/+$", "") : "";
+                    String host = "";
+                    if (!cleanBase.isEmpty()) {
+                        try { host = new URL(cleanBase).getHost(); } catch (Exception ignored) {}
+                    }
+                    String knownJson = "";
+                    String historyText = "";
+                    if (host != null && !host.isEmpty()) {
+                        knownJson = fetchSmallHttpText("http://" + host + ":5055/api/known-freqs", null, 2500, 3500);
+                        historyText = fetchSmallHttpText("http://" + host + ":5055/api/history", null, 2500, 3500);
+                    }
+                    if (historyText.isEmpty() && !cleanBase.isEmpty()) {
+                        historyText = fetchSmallHttpText(cleanBase + "/History%20Log.txt", "bytes=-65536", 4000, 6000);
+                    }
+                    final String qKnown = JSONObject.quote(knownJson);
+                    final String qHist = JSONObject.quote(historyText);
+                    mainHandler.post(() -> {
+                        if (playerWeb != null) {
+                            playerWeb.evaluateJavascript("if(window.__onNativeDiscoveryMeta)window.__onNativeDiscoveryMeta(" + qKnown + "," + qHist + ");", null);
+                        }
+                    });
+                } catch (Exception ignored) {
+                } finally {
+                    isFetchingDiscoveryMeta = false;
+                }
+            }).start();
+        }
 
         @JavascriptInterface
         public String getBatteryStatus() { return getNativeBatteryStatus(); }
