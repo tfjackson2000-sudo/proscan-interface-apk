@@ -942,7 +942,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    '.top-leds-right{justify-self:end!important;display:inline-flex!important;gap:8px!important;align-items:center!important;}' +\n");
         js.append("    '.buttons-box{gap:8px!important;padding:9px!important;}#mech-bay{height:216px!important;}' +\n");
         js.append("    'html[data-deck=\"lite\"] #mech-bay{display:none!important;}' +\n");
-        js.append("    'html[data-deck=\"lite\"] .scanner-display{height:565px!important;}' +\n");
+        js.append("    'html[data-deck=\"lite\"] .scanner-display{height:530px!important;}' +\n");
         js.append("    '@media (orientation: landscape) and (max-height: 540px){' +\n");
         js.append("      '#device-wrapper{width:96vw!important;max-width:96vw!important;height:94dvh!important;max-height:94dvh!important;}' +\n");
         js.append("      '#custom-scanner-ui{display:grid!important;grid-template-columns:1.08fr 1fr!important;grid-template-rows:auto 1fr!important;gap:5px 12px!important;padding:10px 14px!important;height:100%!important;overflow:hidden!important;}' +\n");
@@ -954,10 +954,17 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      '#mech-bay{flex:1!important;height:auto!important;min-height:110px!important;}' +\n");
         js.append("      '.btn-row-4{height:32px!important;gap:6px!important;}' +\n");
         js.append("      '#btn-play, #btn-stop{font-size:12px!important;}' +\n");
-        js.append("      '.filter-row-archive, .radio-crud-bar{height:27px!important;gap:5px!important;}' +\n");
+        js.append("      '.filter-row-archive, .archive-del-bar, .radio-crud-bar{height:27px!important;gap:5px!important;}' +\n");
         js.append("    '}' +\n");
         js.append("    '#playlist-box{overflow-y:scroll!important;-webkit-overflow-scrolling:touch!important;touch-action:pan-y!important;overscroll-behavior:contain!important;}' +\n");
-        js.append("    '.rec-row{padding:4.5px 4px!important;font-size:10px!important;touch-action:pan-y!important;}' +\n");
+        js.append("    '.screen-log-header{grid-template-columns:18px 50px 44px 52px 28px minmax(0,1fr) 24px!important;gap:3px!important;padding:3px 4px!important;align-items:center!important;}' +\n");
+        js.append("    '.rec-row{grid-template-columns:18px 50px 44px 52px 28px minmax(0,1fr) 24px!important;gap:3px!important;padding:4.5px 4px!important;font-size:9.5px!important;align-items:center!important;touch-action:pan-y!important;}' +\n");
+        js.append("    '.rec-chk, #mob-sel-all{width:14px!important;height:14px!important;margin:0!important;accent-color:var(--log-text,#38bdf8)!important;cursor:pointer!important;}' +\n");
+        js.append("    '.rec-del-btn{background:#b91c1c!important;border:1px solid #7f1d1d!important;color:#fff!important;border-radius:4px!important;width:22px!important;height:20px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;font-size:11px!important;font-weight:900!important;padding:0!important;line-height:1!important;cursor:pointer!important;box-shadow:0 1px 2px rgba(0,0,0,0.35)!important;}' +\n");
+        js.append("    '.archive-del-bar{display:grid!important;grid-template-columns:1fr 1fr!important;gap:6px!important;height:32px!important;}' +\n");
+        js.append("    '.archive-del-bar .btn{font-size:10px!important;font-weight:900!important;letter-spacing:0.2px!important;padding:2px 4px!important;}' +\n");
+        js.append("    '#btn-del-sel.has-sel{color:#fca5a5!important;border-color:rgba(239,68,68,0.65)!important;}' +\n");
+        js.append("    '#btn-del-sel:disabled, #btn-del-all:disabled{opacity:0.42!important;}' +\n");
         js.append("    '.rec-transcript-sub{grid-column:1 / -1!important;font-size:9px!important;opacity:0.86!important;padding:1px 4px 1px 10px!important;white-space:normal!important;word-break:break-word!important;line-height:1.22!important;font-style:italic!important;border-top:1px dotted rgba(148,163,184,0.22)!important;margin-top:2px!important;}' +\n");
         js.append("    '.rec-row.playing, .rec-row.playing.selected{background:var(--log-text)!important;color:var(--display-bg)!important;font-weight:800!important;border-radius:3px!important;outline:none!important;}' +\n");
         js.append("    '.rec-row.selected:not(.playing){outline:1px dashed var(--log-text,#38bdf8)!important;background:rgba(0,0,0,0.16)!important;color:var(--log-text)!important;font-weight:800!important;}' +\n");
@@ -1497,11 +1504,74 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("  window.__knownDbFreqList = [];\n");
         js.append("  window.__knownDbCount = 0;\n");
         js.append("  window.__knownDbLockedCount = 0;\n");
+        js.append("  window.__selectedRecKeys = {};\n");
+        js.append("  window.__syncMobileDeleteBar = function() {\n");
+        js.append("    var selBtn = document.getElementById('btn-del-sel');\n");
+        js.append("    var allBtn = document.getElementById('btn-del-all');\n");
+        js.append("    var selAllCb = document.getElementById('mob-sel-all');\n");
+        js.append("    if (window.__discoveryMode) {\n");
+        js.append("      var hidN = Object.keys(window.__hiddenDiscFreqs || {}).length;\n");
+        js.append("      if (selBtn) { selBtn.innerText = 'REFRESH DISCOVERY'; selBtn.disabled = false; selBtn.classList.remove('has-sel'); }\n");
+        js.append("      if (allBtn) { allBtn.innerText = hidN ? ('SHOW HIDDEN (' + hidN + ')') : 'NO HIDDEN FREQS'; allBtn.disabled = (hidN === 0); }\n");
+        js.append("      return;\n");
+        js.append("    }\n");
+        js.append("    var selCnt = 0;\n");
+        js.append("    for (var i = 0; i < filteredRecs.length; i++) {\n");
+        js.append("      var k = filteredRecs[i].fileId || filteredRecs[i].fileName;\n");
+        js.append("      if (window.__selectedRecKeys[k]) selCnt++;\n");
+        js.append("    }\n");
+        js.append("    if (selBtn) { selBtn.innerText = 'DEL SELECTED (' + selCnt + ')'; selBtn.disabled = (selCnt === 0); selBtn.classList.toggle('has-sel', selCnt > 0); }\n");
+        js.append("    if (allBtn) { allBtn.innerText = filteredRecs.length ? ('DEL ALL (' + filteredRecs.length + ')') : 'DEL ALL LISTED'; allBtn.disabled = (filteredRecs.length === 0); }\n");
+        js.append("    if (selAllCb) {\n");
+        js.append("      selAllCb.checked = (filteredRecs.length > 0 && selCnt === filteredRecs.length);\n");
+        js.append("      selAllCb.indeterminate = (selCnt > 0 && selCnt < filteredRecs.length);\n");
+        js.append("    }\n");
+        js.append("  };\n");
+        js.append("  window.__requestDeleteRecordings = function(items, promptTitle) {\n");
+        js.append("    if (!items || !items.length) return;\n");
+        js.append("    var payload = items.map(function(r) {\n");
+        js.append("      return { fileId: r.fileId || '', fileName: r.fileName || '', dateStr: r.dateStr || '', relPath: r.relPath || '' };\n");
+        js.append("    });\n");
+        js.append("    if (window.PlayerBridge && window.PlayerBridge.deleteRecordings) {\n");
+        js.append("      window.PlayerBridge.deleteRecordings(JSON.stringify(payload), promptTitle || ('Delete ' + payload.length + ' recording(s)?'));\n");
+        js.append("    }\n");
+        js.append("  };\n");
+        js.append("  window.__onNativeRecordingsDeleted = function(deletedJsonStr, failedCount, errMsg) {\n");
+        js.append("    var deletedArr = [];\n");
+        js.append("    try { deletedArr = JSON.parse(deletedJsonStr || '[]'); } catch(e) {}\n");
+        js.append("    if (deletedArr.length > 0) {\n");
+        js.append("      var delMap = {};\n");
+        js.append("      if (!window.__deletedDriveIds) window.__deletedDriveIds = {};\n");
+        js.append("      deletedArr.forEach(function(it) {\n");
+        js.append("        if (it.fileId) { delMap[it.fileId] = true; window.__deletedDriveIds[it.fileId] = true; delete window.__selectedRecKeys[it.fileId]; }\n");
+        js.append("        if (it.fileName) { delMap[it.fileName] = true; window.__deletedDriveIds[it.fileName] = true; delete window.__selectedRecKeys[it.fileName]; }\n");
+        js.append("      });\n");
+        js.append("      try { localStorage.setItem('proscan_deleted_recs_v1', JSON.stringify(window.__deletedDriveIds)); } catch(e) {}\n");
+        js.append("      if ((window.__activePlayingFileId && delMap[window.__activePlayingFileId]) || (window.__activePlayingRecordKey && delMap[window.__activePlayingRecordKey])) {\n");
+        js.append("        if (window.__stopAllRadioAndNativeAudio) window.__stopAllRadioAndNativeAudio();\n");
+        js.append("        if (typeof setPlayingUI === 'function') setPlayingUI(false);\n");
+        js.append("        window.__activePlayingFileId = '';\n");
+        js.append("        window.__activePlayingRecordKey = '';\n");
+        js.append("      }\n");
+        js.append("      allRecs = allRecs.filter(function(r) {\n");
+        js.append("        var k = r.fileId || r.fileName;\n");
+        js.append("        return !delMap[k] && !delMap[r.fileName];\n");
+        js.append("      });\n");
+        js.append("      var ro = document.getElementById('track-main-readout');\n");
+        js.append("      if (ro) ro.innerText = 'DELETED ' + deletedArr.length + ' FILE(S) FROM GDRIVE';\n");
+        js.append("      window.renderPlaylist();\n");
+        js.append("    } else if (errMsg) {\n");
+        js.append("      var ro2 = document.getElementById('track-main-readout');\n");
+        js.append("      if (ro2) ro2.innerText = 'DELETE FAILED — CHECK PC TRANSCRIBER';\n");
+        js.append("    }\n");
+        js.append("  };\n");
         js.append("  window.__syncPlayerFilterBar = function() {\n");
         js.append("    var dBtn = document.getElementById('btn-discovery-mode');\n");
         js.append("    var fBtn = document.getElementById('btn-filter-unread');\n");
         js.append("    var hdrEl = document.querySelector('.screen-log-header');\n");
+        js.append("    var delRowEl = document.getElementById('archive-del-row');\n");
         js.append("    if (dBtn) dBtn.classList.toggle('active', Boolean(window.__discoveryMode));\n");
+        js.append("    if (delRowEl && !window.__isBroadcastRadioMode) delRowEl.style.setProperty('display', 'grid', 'important');\n");
         js.append("    if (window.__discoveryMode) {\n");
         js.append("      if (fBtn) { fBtn.innerText = (window.__discoveryFilterMode === 2) ? 'VOICE' : 'SEARCH'; fBtn.classList.toggle('active', window.__discoveryFilterMode === 2); }\n");
         js.append("      if (hdrEl && !window.__isBroadcastRadioMode) hdrEl.style.setProperty('display', 'none', 'important');\n");
@@ -1509,6 +1579,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      if (fBtn) { var lbs = ['ALL', 'NEW', 'UNPLAY']; fBtn.innerText = lbs[window.__archiveFilterMode || 0]; fBtn.classList.toggle('active', (window.__archiveFilterMode || 0) !== 0); }\n");
         js.append("      if (hdrEl && !window.__isBroadcastRadioMode) hdrEl.style.setProperty('display', 'grid', 'important');\n");
         js.append("    }\n");
+        js.append("    if (window.__syncMobileDeleteBar) window.__syncMobileDeleteBar();\n");
         js.append("  };\n");
         js.append("  var fRow = document.getElementById('date-select').parentNode;\n");
         js.append("  if (fRow && !document.getElementById('radio-crud-row')) {\n");
@@ -1557,6 +1628,37 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      }\n");
         js.append("      window.__syncPlayerFilterBar();\n");
         js.append("      window.renderPlaylist();\n");
+        js.append("    });\n");
+
+        js.append("    var delBar = document.createElement('div');\n");
+        js.append("    delBar.id = 'archive-del-row'; delBar.className = 'archive-del-bar';\n");
+        js.append("    delBar.innerHTML = '<button class=\"btn\" type=\"button\" id=\"btn-del-sel\" disabled>DEL SELECTED (0)</button><button class=\"btn\" type=\"button\" id=\"btn-del-all\" disabled>DEL ALL LISTED</button>';\n");
+        js.append("    fRow.parentNode.appendChild(delBar);\n");
+        js.append("    document.getElementById('btn-del-sel').addEventListener('click', function() {\n");
+        js.append("      if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("      if (window.__discoveryMode) {\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.fetchDiscoveryMeta) window.PlayerBridge.fetchDiscoveryMeta();\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.refreshRecordings) window.PlayerBridge.refreshRecordings();\n");
+        js.append("        document.getElementById('track-main-readout').innerText = 'REFRESHING DISCOVERY...';\n");
+        js.append("        return;\n");
+        js.append("      }\n");
+        js.append("      var chosen = filteredRecs.filter(function(r){ return Boolean(window.__selectedRecKeys[r.fileId || r.fileName]); });\n");
+        js.append("      if (!chosen.length) return;\n");
+        js.append("      window.__requestDeleteRecordings(chosen, 'Delete ' + chosen.length + ' selected recording(s)?');\n");
+        js.append("    });\n");
+        js.append("    document.getElementById('btn-del-all').addEventListener('click', function() {\n");
+        js.append("      if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("      if (window.__discoveryMode) {\n");
+        js.append("        window.__hiddenDiscFreqs = {};\n");
+        js.append("        localStorage.setItem('proscan_hidden_disc_freqs_v1', '{}');\n");
+        js.append("        document.getElementById('track-main-readout').innerText = 'RESTORED ALL HIDDEN FREQUENCIES';\n");
+        js.append("        window.renderPlaylist();\n");
+        js.append("        return;\n");
+        js.append("      }\n");
+        js.append("      if (!filteredRecs.length) return;\n");
+        js.append("      var qVal = (document.getElementById('search-box').value || '').trim();\n");
+        js.append("      var lbl = qVal ? ('ALL ' + filteredRecs.length + ' listed recordings matching \"' + qVal + '\"') : ('ALL ' + filteredRecs.length + ' listed recordings');\n");
+        js.append("      window.__requestDeleteRecordings(filteredRecs.slice(), 'Delete ' + lbl + '?');\n");
         js.append("    });\n");
 
         js.append("    var rBar = document.createElement('div');\n");
@@ -1909,6 +2011,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      var navRowEl = swBtn ? swBtn.parentNode : document.querySelector('.player-nav-row');\n");
         js.append("      var hdr = document.querySelector('.screen-log-header');\n");
         js.append("      var fRowEl = document.getElementById('date-select').parentNode;\n");
+        js.append("      var delRowEl = document.getElementById('archive-del-row');\n");
         js.append("      var cRowEl = document.getElementById('radio-crud-row');\n");
         js.append("      var cModeBtn = document.getElementById('btn-mode-cont');\n");
         js.append("      var dspBtnEl = document.getElementById('btn-dsp-filter');\n");
@@ -1920,6 +2023,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("        else document.getElementById('deck-mode-hud').innerText = 'BROADCAST // TUNER';\n");
         js.append("        if (hdr) hdr.style.setProperty('display', 'none', 'important');\n");
         js.append("        if (fRowEl) fRowEl.style.setProperty('display', 'none', 'important');\n");
+        js.append("        if (delRowEl) delRowEl.style.setProperty('display', 'none', 'important');\n");
         js.append("        if (cRowEl) cRowEl.style.setProperty('display', 'grid', 'important');\n");
         js.append("        if (cModeBtn) cModeBtn.style.display = 'none';\n");
         js.append("        if (dspBtnEl) dspBtnEl.style.display = 'none';\n");
@@ -1950,10 +2054,22 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("        if (typeof applyDeck === 'function') applyDeck(typeof window.__archiveDeckIdx === 'number' ? window.__archiveDeckIdx : deckIdx, true);\n");
         js.append("        if (hdr) {\n");
         js.append("          hdr.style.setProperty('display', 'grid', 'important');\n");
-        js.append("          hdr.style.gridTemplateColumns = '62px 52px 58px 34px 1fr';\n");
-        js.append("          hdr.innerHTML = '<span>DATE</span><span>TIME</span><span>FREQ</span><span>DUR</span><span>NAME</span>';\n");
+        js.append("          hdr.innerHTML = '<input type=\"checkbox\" id=\"mob-sel-all\" title=\"Select all\"><span>DATE</span><span>TIME</span><span>FREQ</span><span>DUR</span><span>NAME</span><span></span>';\n");
+        js.append("          var mSa = document.getElementById('mob-sel-all');\n");
+        js.append("          if (mSa) {\n");
+        js.append("            mSa.onchange = function() {\n");
+        js.append("              var chk = Boolean(mSa.checked);\n");
+        js.append("              for (var si = 0; si < filteredRecs.length; si++) {\n");
+        js.append("                var sk = filteredRecs[si].fileId || filteredRecs[si].fileName;\n");
+        js.append("                if (chk) window.__selectedRecKeys[sk] = true;\n");
+        js.append("                else delete window.__selectedRecKeys[sk];\n");
+        js.append("              }\n");
+        js.append("              window.renderPlaylist();\n");
+        js.append("            };\n");
+        js.append("          }\n");
         js.append("        }\n");
         js.append("        if (fRowEl) fRowEl.style.setProperty('display', 'grid', 'important');\n");
+        js.append("        if (delRowEl) delRowEl.style.setProperty('display', 'grid', 'important');\n");
         js.append("        if (cRowEl) cRowEl.style.setProperty('display', 'none', 'important');\n");
         js.append("        if (cModeBtn) cModeBtn.style.display = 'flex';\n");
         js.append("        if (dspBtnEl) dspBtnEl.style.display = 'flex';\n");
@@ -1979,15 +2095,21 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    }, skipAnim ? 0 : 150);\n");
         js.append("  };\n");
 
-        /* Ensure onDriveRecordingsLoaded Preserves the Transcript Field */
+        /* Ensure onDriveRecordingsLoaded Preserves Transcript & relPath Fields */
         js.append("  var origOnDriveLoaded = window.onDriveRecordingsLoaded;\n");
         js.append("  window.onDriveRecordingsLoaded = function(jsonStr) {\n");
         js.append("    if (origOnDriveLoaded) origOnDriveLoaded(jsonStr);\n");
         js.append("    try {\n");
         js.append("      var rawArr = JSON.parse(jsonStr);\n");
-        js.append("      var trMap = {};\n");
-        js.append("      rawArr.forEach(function(it){ if (it.fileId && it.transcript) trMap[it.fileId] = it.transcript; });\n");
-        js.append("      allRecs.forEach(function(r){ if (r.fileId && trMap[r.fileId]) r.transcript = trMap[r.fileId]; });\n");
+        js.append("      var trMap = {}, relMap = {};\n");
+        js.append("      rawArr.forEach(function(it){\n");
+        js.append("        if (it.fileId && it.transcript) trMap[it.fileId] = it.transcript;\n");
+        js.append("        if (it.fileId && it.relPath) relMap[it.fileId] = it.relPath;\n");
+        js.append("      });\n");
+        js.append("      allRecs.forEach(function(r){\n");
+        js.append("        if (r.fileId && trMap[r.fileId]) r.transcript = trMap[r.fileId];\n");
+        js.append("        if (r.fileId && relMap[r.fileId]) r.relPath = relMap[r.fileId];\n");
+        js.append("      });\n");
         js.append("      window.renderPlaylist();\n");
         js.append("    } catch(e) {}\n");
         js.append("  };\n");
@@ -2323,6 +2445,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      return true;\n");
         js.append("    });\n");
         js.append("    document.getElementById('rec-count-hud').innerText = filteredRecs.length + ' RECS';\n");
+        js.append("    if (window.__syncMobileDeleteBar) window.__syncMobileDeleteBar();\n");
         js.append("    if (!filteredRecs.length) {\n");
         js.append("      box.innerHTML = '<div style=\"padding:14px;text-align:center;opacity:0.6;font-size:10px;\">No recordings found.</div>';\n");
         js.append("      return;\n");
@@ -2330,8 +2453,10 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    var html = '';\n");
         js.append("    for (var i = 0; i < filteredRecs.length; i++) {\n");
         js.append("      var r = filteredRecs[i];\n");
+        js.append("      var rk = r.fileId || r.fileName;\n");
+        js.append("      var isChk = Boolean(window.__selectedRecKeys && window.__selectedRecKeys[rk]);\n");
         js.append("      var cls = ((r.fileId && r.fileId === window.__activePlayingFileId && isPlayingNow) ? 'playing ' : '') + (i === curIdx ? 'selected' : '');\n");
-        js.append("      var trHtml = (r.transcript && r.transcript.length > 0) ? ('<div class=\"rec-transcript-sub\">\"' + r.transcript + '\"</div>') : '';\n");
+        js.append("      var trHtml = (r.transcript && r.transcript.length > 0) ? ('<div class=\"rec-transcript-sub\">\"' + discEsc(r.transcript) + '\"</div>') : '';\n");
         js.append("      var dbBadge = '';\n");
         js.append("      var dbMatch = findSavedDbChannel(r.freq);\n");
         js.append("      if (isUnknownSearchName(r.name, r.freq)) {\n");
@@ -2347,10 +2472,32 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("        dbBadge = '<span class=\"db-lo-tag\">L/O</span>';\n");
         js.append("      }\n");
         js.append("      html += '<div class=\"rec-row ' + cls + '\" data-idx=\"' + i + '\">' +\n");
+        js.append("        '<input type=\"checkbox\" class=\"rec-chk\" data-k=\"' + discEsc(rk) + '\"' + (isChk ? ' checked' : '') + '>' +\n");
         js.append("        '<span>' + r.ukDate + '</span><span>' + r.timeStr + '</span><span>' + r.freq + '</span><span>' + r.dur + '</span>' +\n");
-        js.append("        '<span title=\"' + discEsc(r.name) + '\">' + dbBadge + discEsc(r.name) + '</span>' + trHtml + '</div>';\n");
+        js.append("        '<span title=\"' + discEsc(r.name) + '\">' + dbBadge + discEsc(r.name) + '</span>' +\n");
+        js.append("        '<button type=\"button\" class=\"rec-del-btn\" data-idx=\"' + i + '\" title=\"Delete\">&#10005;</button>' +\n");
+        js.append("        trHtml + '</div>';\n");
         js.append("    }\n");
         js.append("    box.innerHTML = html; box.scrollTop = prevScroll;\n");
+        js.append("    box.querySelectorAll('.rec-chk').forEach(function(cb) {\n");
+        js.append("      cb.addEventListener('click', function(ev) { ev.stopPropagation(); });\n");
+        js.append("      cb.addEventListener('change', function(ev) {\n");
+        js.append("        ev.stopPropagation();\n");
+        js.append("        var ck = cb.getAttribute('data-k');\n");
+        js.append("        if (cb.checked) window.__selectedRecKeys[ck] = true;\n");
+        js.append("        else delete window.__selectedRecKeys[ck];\n");
+        js.append("        if (window.__syncMobileDeleteBar) window.__syncMobileDeleteBar();\n");
+        js.append("      });\n");
+        js.append("    });\n");
+        js.append("    box.querySelectorAll('.rec-del-btn').forEach(function(btn) {\n");
+        js.append("      btn.addEventListener('click', function(ev) {\n");
+        js.append("        ev.stopPropagation();\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("        var di = parseInt(btn.getAttribute('data-idx'), 10);\n");
+        js.append("        var target = filteredRecs[di];\n");
+        js.append("        if (target) window.__requestDeleteRecordings([target], 'Delete \"' + target.name + ' (' + target.freq + ' • ' + target.timeStr + ')\"?');\n");
+        js.append("      });\n");
+        js.append("    });\n");
         js.append("    box.querySelectorAll('.rec-row').forEach(function(el) {\n");
         js.append("      el.addEventListener('click', function() {\n");
         js.append("        if (navigator.vibrate) navigator.vibrate(15);\n");
@@ -2818,9 +2965,176 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         return "";
     }
 
+    private List<String> resolvePcArchiveHosts() {
+        List<String> hosts = new ArrayList<>();
+        String[] candidates = new String[] {
+            serverBaseUrl,
+            prefs != null ? prefs.getString("local_url", "") : "",
+            prefs != null ? prefs.getString("tailscale_url", "") : ""
+        };
+        for (String c : candidates) {
+            if (c == null || c.trim().isEmpty()) continue;
+            try {
+                String h = new URL(c.trim()).getHost();
+                if (h != null && !h.isEmpty() && !hosts.contains(h)) {
+                    hosts.add(h);
+                }
+            } catch (Exception ignored) {}
+        }
+        return hosts;
+    }
+
     public class PlayerBridge {
         @JavascriptInterface
         public String getServerUrl() { return serverBaseUrl; }
+
+        @JavascriptInterface
+        public void deleteRecordings(final String itemsJson, final String promptTitle) {
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                final JSONArray parsedItems;
+                try {
+                    parsedItems = new JSONArray(itemsJson);
+                } catch (Exception e) {
+                    return;
+                }
+                if (parsedItems.length() == 0) return;
+
+                String title = (promptTitle != null && !promptTitle.trim().isEmpty())
+                        ? promptTitle.trim()
+                        : ("Delete " + parsedItems.length() + " recording(s)?");
+
+                new AlertDialog.Builder(PlayerActivity.this)
+                        .setTitle("Delete from Archive")
+                        .setMessage(title + "\n\nThis deletes the .mp3 file(s) from G:\\My Drive\\Recordings on your PC and Google Drive (recoverable from Google Drive Trash for 30 days).")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Delete", (dialog, which) -> {
+                            if (playerWeb != null) {
+                                playerWeb.evaluateJavascript("var ro=document.getElementById('track-main-readout');if(ro)ro.innerText='DELETING " + parsedItems.length() + " FILE(S)...';", null);
+                            }
+                            new Thread(() -> {
+                                JSONArray relIds = new JSONArray();
+                                Map<String, JSONObject> byRel = new LinkedHashMap<>();
+                                for (int i = 0; i < parsedItems.length(); i++) {
+                                    JSONObject it = parsedItems.optJSONObject(i);
+                                    if (it == null) continue;
+                                    String rel = it.optString("relPath", "").trim();
+                                    if (rel.isEmpty()) {
+                                        String ds = it.optString("dateStr", "").trim();
+                                        String fn = it.optString("fileName", "").trim();
+                                        if (!ds.isEmpty() && !fn.isEmpty()) rel = ds + "/" + fn;
+                                    }
+                                    if (!rel.isEmpty()) {
+                                        relIds.put(rel);
+                                        byRel.put(rel, it);
+                                    }
+                                }
+                                if (relIds.length() == 0) {
+                                    mainHandler.post(() -> Toast.makeText(PlayerActivity.this, "No valid file paths to delete.", Toast.LENGTH_SHORT).show());
+                                    return;
+                                }
+
+                                List<String> hosts = resolvePcArchiveHosts();
+                                if (hosts.isEmpty()) {
+                                    mainHandler.post(() -> {
+                                        Toast.makeText(PlayerActivity.this, "No PC server URL configured.", Toast.LENGTH_LONG).show();
+                                        if (playerWeb != null) {
+                                            playerWeb.evaluateJavascript("if(window.__onNativeRecordingsDeleted)window.__onNativeRecordingsDeleted('[]',0,'No PC server URL configured');", null);
+                                        }
+                                    });
+                                    return;
+                                }
+
+                                String bodyStr;
+                                try {
+                                    JSONObject reqObj = new JSONObject();
+                                    reqObj.put("ids", relIds);
+                                    bodyStr = reqObj.toString();
+                                } catch (Exception e) {
+                                    return;
+                                }
+
+                                String respText = "";
+                                String lastErr = "PC transcriber not reachable (port 5055)";
+                                for (String host : hosts) {
+                                    HttpURLConnection conn = null;
+                                    try {
+                                        URL u = new URL("http://" + host + ":5055/api/delete");
+                                        conn = (HttpURLConnection) u.openConnection();
+                                        conn.setRequestMethod("POST");
+                                        conn.setConnectTimeout(4500);
+                                        conn.setReadTimeout(12000);
+                                        conn.setDoOutput(true);
+                                        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                                        byte[] payload = bodyStr.getBytes(StandardCharsets.UTF_8);
+                                        conn.setFixedLengthStreamingMode(payload.length);
+                                        OutputStream os = conn.getOutputStream();
+                                        os.write(payload);
+                                        os.flush();
+                                        os.close();
+                                        int code = conn.getResponseCode();
+                                        if (code == 200) {
+                                            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                                            StringBuilder sb = new StringBuilder();
+                                            String line;
+                                            while ((line = br.readLine()) != null) sb.append(line);
+                                            br.close();
+                                            respText = sb.toString();
+                                            lastErr = "";
+                                            break;
+                                        } else {
+                                            lastErr = "HTTP " + code + " from " + host + ":5055";
+                                        }
+                                    } catch (Exception ex) {
+                                        lastErr = ex.getMessage() != null ? ex.getMessage() : ("Could not reach " + host + ":5055");
+                                    } finally {
+                                        if (conn != null) {
+                                            try { conn.disconnect(); } catch (Exception ignored) {}
+                                        }
+                                    }
+                                }
+
+                                final JSONArray deletedMeta = new JSONArray();
+                                int failedCount = 0;
+                                if (!respText.isEmpty()) {
+                                    try {
+                                        JSONObject res = new JSONObject(respText);
+                                        JSONArray delArr = res.optJSONArray("deleted");
+                                        JSONArray failArr = res.optJSONArray("failed");
+                                        failedCount = failArr != null ? failArr.length() : 0;
+                                        if (delArr != null) {
+                                            for (int i = 0; i < delArr.length(); i++) {
+                                                String rel = delArr.optString(i, "");
+                                                JSONObject orig = byRel.get(rel);
+                                                if (orig != null) deletedMeta.put(orig);
+                                            }
+                                        }
+                                    } catch (Exception ex) {
+                                        lastErr = "Invalid server response";
+                                    }
+                                }
+
+                                final String fErr = lastErr;
+                                final int fFailed = failedCount;
+                                final String qDel = JSONObject.quote(deletedMeta.toString());
+                                final String qErr = JSONObject.quote(fErr);
+                                mainHandler.post(() -> {
+                                    if (!fErr.isEmpty() && deletedMeta.length() == 0) {
+                                        Toast.makeText(PlayerActivity.this, "Delete failed — check PC transcriber (" + fErr + ")", Toast.LENGTH_LONG).show();
+                                    } else if (fFailed > 0) {
+                                        Toast.makeText(PlayerActivity.this, "Deleted " + deletedMeta.length() + ", failed " + fFailed, Toast.LENGTH_LONG).show();
+                                    } else {
+                                        Toast.makeText(PlayerActivity.this, "Deleted " + deletedMeta.length() + " recording(s) from Google Drive", Toast.LENGTH_SHORT).show();
+                                    }
+                                    if (playerWeb != null) {
+                                        playerWeb.evaluateJavascript("if(window.__onNativeRecordingsDeleted)window.__onNativeRecordingsDeleted(" + qDel + "," + fFailed + "," + qErr + ");", null);
+                                    }
+                                });
+                            }).start();
+                        })
+                        .show();
+            });
+        }
 
         @JavascriptInterface
         public void fetchDiscoveryMeta() {
@@ -3175,12 +3489,12 @@ public class PlayerActivity extends Activity implements SensorEventListener {
     }
 
     private static class RecItem implements Comparable<RecItem> {
-        String fileId, fileName, dateStr, timeStr, freq, dur, name, transcript, sortKey;
+        String fileId, fileName, relPath, dateStr, timeStr, freq, dur, name, transcript, sortKey;
         @Override
         public int compareTo(RecItem o) { return o.sortKey.compareTo(this.sortKey); }
     }
 
-    private RecItem parseMp3Filename(String dateFolder, String fileName, String fileId) {
+    private RecItem parseMp3Filename(String dateFolder, String subFolder, String fileName, String fileId) {
         String base = fileName.endsWith(".mp3") ? fileName.substring(0, fileName.length() - 4) : fileName;
         String extractedTranscript = "";
         int trSplit = base.indexOf(" __ ");
@@ -3193,6 +3507,9 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         RecItem item = new RecItem();
         item.fileId = fileId;
         item.fileName = fileName;
+        item.relPath = (subFolder != null && !subFolder.isEmpty())
+                ? (dateFolder + "/" + subFolder + "/" + fileName)
+                : (dateFolder + "/" + fileName);
         item.dateStr = dateFolder;
         item.transcript = extractedTranscript;
         if (m.find()) {
@@ -3248,12 +3565,12 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                     Map<String, String> dateChildren = parseDriveFolderAllItems(dId);
                     for (Map.Entry<String, String> e : dateChildren.entrySet()) {
                         if (e.getKey().toLowerCase().endsWith(".mp3")) {
-                            allItems.add(parseMp3Filename(dFolder, e.getKey(), e.getValue()));
+                            allItems.add(parseMp3Filename(dFolder, "", e.getKey(), e.getValue()));
                         } else {
                             Map<String, String> subChildren = parseDriveFolderAllItems(e.getValue());
                             for (Map.Entry<String, String> se : subChildren.entrySet()) {
                                 if (se.getKey().toLowerCase().endsWith(".mp3")) {
-                                    allItems.add(parseMp3Filename(dFolder, se.getKey(), se.getValue()));
+                                    allItems.add(parseMp3Filename(dFolder, e.getKey(), se.getKey(), se.getValue()));
                                 }
                             }
                         }
@@ -3265,6 +3582,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                     JSONObject o = new JSONObject();
                     o.put("fileId", it.fileId);
                     o.put("fileName", it.fileName);
+                    o.put("relPath", it.relPath != null ? it.relPath : "");
                     o.put("dateStr", it.dateStr);
                     o.put("timeStr", it.timeStr);
                     o.put("freq", it.freq);
