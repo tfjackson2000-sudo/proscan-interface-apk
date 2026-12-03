@@ -28,6 +28,7 @@ jobs:
           pluginManagement {
               repositories {
                   google()
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
                   mavenCentral()
                   gradlePluginPortal()
               }
@@ -36,6 +37,7 @@ jobs:
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
                   google()
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
                   mavenCentral()
               }
           }
@@ -58,7 +60,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.5'
-          cache-disabled: true
 
       - name: Decode Release Keystore (if configured)
         id: keystore
