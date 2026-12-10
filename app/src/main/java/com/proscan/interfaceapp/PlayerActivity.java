@@ -2,6 +2,7 @@ package com.proscan.interfaceapp;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.TimePickerDialog;
 import android.content.BroadcastReceiver;
 import android.content.ContentUris;
 import android.content.ContentValues;
@@ -51,8 +52,13 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -73,6 +79,7 @@ import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -632,6 +639,30 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         wakeLockOn = prefs.getBoolean("wake_lock_on", true);
         clarityFilterEnabled = prefs.getBoolean("clarity_filter_on", false);
 
+        MainActivity.PriorityRadioEngine.setStationChangeListener((url, name, playing, reason) -> {
+            isLiveRadioStream = playing;
+            activeLiveRadioUrl = playing ? url : "";
+            if (playerWeb != null) {
+                final String qUrl = JSONObject.quote(url != null ? url : "");
+                final String qName = JSONObject.quote(name != null ? name : "");
+                final String qReason = JSONObject.quote(reason != null ? reason : "");
+                playerWeb.evaluateJavascript(
+                        "try{" +
+                        "window.__activeRadioUrl=" + qUrl + ";" +
+                        "if(Array.isArray(window.__radioStations)){" +
+                        "  var rIdx=window.__radioStations.findIndex(function(s){return s && s.url===" + qUrl + ";});" +
+                        "  if(rIdx>=0)window.__radioIdx=rIdx;" +
+                        "}" +
+                        "if(typeof setPlayingUI==='function')setPlayingUI(" + playing + ");" +
+                        "var ro=document.getElementById('track-main-readout');" +
+                        "if(ro){ro.innerText=" + (playing ? ("'ROUTINE: '+" + qName) : "'ROUTINE: RADIO STOPPED'") + ";}" +
+                        "if(typeof renderPlaylist==='function')renderPlaylist();" +
+                        "}catch(e){}",
+                        null
+                );
+            }
+        });
+
         serverBaseUrl = getIntent().getStringExtra("server_url");
         if (serverBaseUrl == null) serverBaseUrl = "";
         serverBaseUrl = serverBaseUrl.replaceAll("/+$", "");
@@ -865,8 +896,402 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         }
     }
 
+    private int countActiveRadioRoutines() {
+        int active = 0;
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("radio_routines_json", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject r = arr.optJSONObject(i);
+                if (r != null && r.optBoolean("enabled", true)) active++;
+            }
+        } catch (Exception ignored) {}
+        return active;
+    }
+
+    private String formatRoutineDaysShort(JSONArray days) {
+        if (days == null || days.length() == 0) return "No days";
+        boolean[] has = new boolean[8];
+        for (int i = 0; i < days.length(); i++) {
+            int d = days.optInt(i, -1);
+            if (d >= 1 && d <= 7) has[d] = true;
+        }
+        boolean wkdays = has[Calendar.MONDAY] && has[Calendar.TUESDAY] && has[Calendar.WEDNESDAY]
+                && has[Calendar.THURSDAY] && has[Calendar.FRIDAY];
+        boolean wkends = has[Calendar.SATURDAY] && has[Calendar.SUNDAY];
+        if (wkdays && wkends) return "Every day";
+        if (wkdays && !has[Calendar.SATURDAY] && !has[Calendar.SUNDAY]) return "Mon-Fri";
+        if (wkends && !has[Calendar.MONDAY] && !has[Calendar.TUESDAY] && !has[Calendar.WEDNESDAY]
+                && !has[Calendar.THURSDAY] && !has[Calendar.FRIDAY]) return "Sat-Sun";
+        int[] order = new int[]{Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY, Calendar.SATURDAY, Calendar.SUNDAY};
+        String[] labels = new String[]{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < order.length; i++) {
+            if (has[order[i]]) {
+                if (sb.length() > 0) sb.append(",");
+                sb.append(labels[i]);
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "No days";
+    }
+
+    private JSONArray loadSavedRadioStationsArray() {
+        try {
+            String raw = prefs.getString("radio_stations_json", "[]");
+            if (raw != null && raw.trim().startsWith("[")) {
+                return new JSONArray(raw);
+            }
+        } catch (Exception ignored) {}
+        return new JSONArray();
+    }
+
+    private JSONArray loadRadioRoutinesArray() {
+        try {
+            String raw = prefs.getString("radio_routines_json", "[]");
+            if (raw != null && raw.trim().startsWith("[")) {
+                return new JSONArray(raw);
+            }
+        } catch (Exception ignored) {}
+        return new JSONArray();
+    }
+
+    private void saveRadioRoutinesArray(JSONArray arr) {
+        prefs.edit().putString("radio_routines_json", arr.toString()).apply();
+        MainActivity.PriorityRadioEngine.clearRoutineFireHistory();
+    }
+
+    private void showRadioRoutinesDialog() {
+        final JSONArray routines = loadRadioRoutinesArray();
+        final String[] labels = new String[routines.length()];
+        for (int i = 0; i < routines.length(); i++) {
+            JSONObject r = routines.optJSONObject(i);
+            if (r == null) {
+                labels[i] = "(Invalid routine)";
+                continue;
+            }
+            boolean en = r.optBoolean("enabled", true);
+            String tm = String.format(Locale.UK, "%02d:%02d", r.optInt("hour", 1), r.optInt("minute", 0));
+            String daysStr = formatRoutineDaysShort(r.optJSONArray("days"));
+            String ifName = r.optString("ifStationName", "").trim();
+            String ifDesc = ifName.isEmpty() ? "Any station" : ifName;
+            String act = r.optString("action", "switch");
+            String toDesc = "stop".equalsIgnoreCase(act)
+                    ? "Stop Radio"
+                    : r.optString("toStationName", "Station");
+            labels[i] = (en ? "ON  " : "OFF ") + tm + " (" + daysStr + ")\nIf " + ifDesc + " -> " + toDesc;
+        }
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Radio Routines (" + routines.length() + ")");
+
+        if (routines.length() == 0) {
+            b.setMessage("No routines yet.\n\nTap '+ Add Routine' to automatically switch stations (e.g. talkSPORT -> BBC Radio 5 Live at 01:00 Mon-Fri) or stop radio at a set time.");
+        } else {
+            b.setItems(labels, (d, which) -> {
+                final JSONObject sel = routines.optJSONObject(which);
+                if (sel == null) return;
+                boolean currentlyOn = sel.optBoolean("enabled", true);
+                String[] opts = new String[]{
+                        currentlyOn ? "Disable Routine" : "Enable Routine",
+                        "Edit Routine",
+                        "Delete Routine"
+                };
+                new AlertDialog.Builder(PlayerActivity.this)
+                        .setTitle(labels[which].replace("\n", " | "))
+                        .setItems(opts, (d2, actIdx) -> {
+                            try {
+                                if (actIdx == 0) {
+                                    sel.put("enabled", !currentlyOn);
+                                    saveRadioRoutinesArray(routines);
+                                    Toast.makeText(PlayerActivity.this, !currentlyOn ? "Routine Enabled" : "Routine Disabled", Toast.LENGTH_SHORT).show();
+                                    showRadioRoutinesDialog();
+                                } else if (actIdx == 1) {
+                                    openAddOrEditRoutineDialog(which, sel);
+                                } else if (actIdx == 2) {
+                                    JSONArray next = new JSONArray();
+                                    for (int k = 0; k < routines.length(); k++) {
+                                        if (k != which) next.put(routines.opt(k));
+                                    }
+                                    saveRadioRoutinesArray(next);
+                                    Toast.makeText(PlayerActivity.this, "Routine Deleted", Toast.LENGTH_SHORT).show();
+                                    showRadioRoutinesDialog();
+                                }
+                            } catch (Exception ignored) {}
+                        })
+                        .setNegativeButton("Back", (d2, w2) -> showRadioRoutinesDialog())
+                        .show();
+            });
+        }
+
+        b.setPositiveButton("+ Add Routine", (d, w) -> openAddOrEditRoutineDialog(-1, null));
+        b.setNegativeButton("Close", null);
+        b.show();
+    }
+
+    private void openAddOrEditRoutineDialog(final int editIdx, final JSONObject existing) {
+        final JSONArray stations = loadSavedRadioStationsArray();
+        final List<String> stNames = new ArrayList<>();
+        final List<String> stUrls = new ArrayList<>();
+        for (int i = 0; i < stations.length(); i++) {
+            JSONObject s = stations.optJSONObject(i);
+            if (s == null) continue;
+            String n = s.optString("name", "").trim();
+            String u = s.optString("url", "").trim();
+            if (!n.isEmpty() && !u.isEmpty()) {
+                stNames.add(n);
+                stUrls.add(u);
+            }
+        }
+
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        ScrollView sv = new ScrollView(this);
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(pad, pad, pad, pad);
+        sv.addView(layout);
+
+        final CheckBox enabledCb = new CheckBox(this);
+        enabledCb.setText("Routine Active (Enabled)");
+        enabledCb.setChecked(existing == null || existing.optBoolean("enabled", true));
+        layout.addView(enabledCb);
+
+        final int[] chosenTime = new int[]{
+                existing != null ? existing.optInt("hour", 1) : 1,
+                existing != null ? existing.optInt("minute", 0) : 0
+        };
+        final Button timeBtn = new Button(this);
+        timeBtn.setText(String.format(Locale.UK, "Time: %02d:%02d  (Tap to change)", chosenTime[0], chosenTime[1]));
+        timeBtn.setOnClickListener(v -> {
+            new TimePickerDialog(PlayerActivity.this, (view, hourOfDay, minute) -> {
+                chosenTime[0] = hourOfDay;
+                chosenTime[1] = minute;
+                timeBtn.setText(String.format(Locale.UK, "Time: %02d:%02d  (Tap to change)", hourOfDay, minute));
+            }, chosenTime[0], chosenTime[1], true).show();
+        });
+        layout.addView(timeBtn);
+
+        TextView daysHdr = new TextView(this);
+        daysHdr.setText("\nDays (morning/date when time hits):");
+        layout.addView(daysHdr);
+
+        final int[] dayValues = new int[]{
+                Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY,
+                Calendar.THURSDAY, Calendar.FRIDAY, Calendar.SATURDAY, Calendar.SUNDAY
+        };
+        final String[] dayNames = new String[]{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+        final CheckBox[] dayCbs = new CheckBox[7];
+
+        boolean[] initDays = new boolean[]{true, true, true, true, true, false, false}; // Default Mon-Fri
+        if (existing != null) {
+            initDays = new boolean[7];
+            JSONArray dArr = existing.optJSONArray("days");
+            if (dArr != null) {
+                for (int i = 0; i < dArr.length(); i++) {
+                    int dv = dArr.optInt(i, -1);
+                    for (int j = 0; j < 7; j++) {
+                        if (dayValues[j] == dv) initDays[j] = true;
+                    }
+                }
+            }
+        }
+
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button wkBtn = new Button(this); wkBtn.setText("Weekdays");
+        Button weBtn = new Button(this); weBtn.setText("Weekends");
+        Button allBtn = new Button(this); allBtn.setText("Every Day");
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        presetRow.addView(wkBtn, btnLp);
+        presetRow.addView(weBtn, btnLp);
+        presetRow.addView(allBtn, btnLp);
+        layout.addView(presetRow);
+
+        LinearLayout dayRow1 = new LinearLayout(this);
+        dayRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout dayRow2 = new LinearLayout(this);
+        dayRow2.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 7; i++) {
+            dayCbs[i] = new CheckBox(this);
+            dayCbs[i].setText(dayNames[i]);
+            dayCbs[i].setChecked(initDays[i]);
+            LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < 4) dayRow1.addView(dayCbs[i], cbLp);
+            else dayRow2.addView(dayCbs[i], cbLp);
+        }
+        layout.addView(dayRow1);
+        layout.addView(dayRow2);
+
+        wkBtn.setOnClickListener(v -> { for (int i = 0; i < 7; i++) dayCbs[i].setChecked(i < 5); });
+        weBtn.setOnClickListener(v -> { for (int i = 0; i < 7; i++) dayCbs[i].setChecked(i >= 5); });
+        allBtn.setOnClickListener(v -> { for (int i = 0; i < 7; i++) dayCbs[i].setChecked(true); });
+
+        TextView daysNote = new TextView(this);
+        daysNote.setText("Tip: 01:00 Mon-Fri triggers on Monday to Friday mornings.");
+        daysNote.setTextSize(11f);
+        layout.addView(daysNote);
+
+        // Condition: If Playing
+        TextView ifHdr = new TextView(this);
+        ifHdr.setText("\nOnly if currently playing:");
+        layout.addView(ifHdr);
+
+        final List<String> ifLabels = new ArrayList<>();
+        final List<String> ifCondNames = new ArrayList<>();
+        final List<String> ifCondUrls = new ArrayList<>();
+        ifLabels.add("Any playing station");
+        ifCondNames.add("");
+        ifCondUrls.add("");
+        for (int i = 0; i < stNames.size(); i++) {
+            ifLabels.add(stNames.get(i));
+            ifCondNames.add(stNames.get(i));
+            ifCondUrls.add(stUrls.get(i));
+        }
+
+        final Spinner ifSpinner = new Spinner(this);
+        ArrayAdapter<String> ifAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, ifLabels);
+        ifSpinner.setAdapter(ifAdapter);
+
+        int initIfIdx = 0;
+        if (existing != null) {
+            String exIfUrl = existing.optString("ifStationUrl", "");
+            String exIfName = existing.optString("ifStationName", "");
+            for (int i = 1; i < ifCondUrls.size(); i++) {
+                if ((!exIfUrl.isEmpty() && exIfUrl.equalsIgnoreCase(ifCondUrls.get(i)))
+                        || (!exIfName.isEmpty() && exIfName.equalsIgnoreCase(ifCondNames.get(i)))) {
+                    initIfIdx = i;
+                    break;
+                }
+            }
+        } else {
+            // Smart default for new routine: pre-select talkSPORT if present in saved stations
+            for (int i = 1; i < ifCondNames.size(); i++) {
+                String low = ifCondNames.get(i).toLowerCase(Locale.ROOT);
+                if (low.contains("talksport") || low.contains("talk sport")) {
+                    initIfIdx = i;
+                    break;
+                }
+            }
+        }
+        ifSpinner.setSelection(initIfIdx);
+        layout.addView(ifSpinner);
+
+        // Action: Then Switch To / Stop Radio
+        TextView actHdr = new TextView(this);
+        actHdr.setText("\nThen do:");
+        layout.addView(actHdr);
+
+        final List<String> actLabels = new ArrayList<>();
+        final List<String> actTypes = new ArrayList<>();
+        final List<String> actNames = new ArrayList<>();
+        final List<String> actUrls = new ArrayList<>();
+        for (int i = 0; i < stNames.size(); i++) {
+            actLabels.add("Switch to: " + stNames.get(i));
+            actTypes.add("switch");
+            actNames.add(stNames.get(i));
+            actUrls.add(stUrls.get(i));
+        }
+        actLabels.add("Stop Radio (Sleep)");
+        actTypes.add("stop");
+        actNames.add("Stop Radio");
+        actUrls.add("");
+
+        final Spinner actSpinner = new Spinner(this);
+        ArrayAdapter<String> actAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, actLabels);
+        actSpinner.setAdapter(actAdapter);
+
+        int initActIdx = actLabels.size() - 1;
+        if (existing != null) {
+            String exAct = existing.optString("action", "switch");
+            if ("stop".equalsIgnoreCase(exAct)) {
+                initActIdx = actLabels.size() - 1;
+            } else {
+                String exToUrl = existing.optString("toStationUrl", "");
+                String exToName = existing.optString("toStationName", "");
+                for (int i = 0; i < actUrls.size() - 1; i++) {
+                    if ((!exToUrl.isEmpty() && exToUrl.equalsIgnoreCase(actUrls.get(i)))
+                            || (!exToName.isEmpty() && exToName.equalsIgnoreCase(actNames.get(i)))) {
+                        initActIdx = i;
+                        break;
+                    }
+                }
+            }
+        } else if (stNames.size() > 0) {
+            initActIdx = 0;
+            // Smart default for new routine: pre-select BBC Radio 5 Live if present
+            for (int i = 0; i < stNames.size(); i++) {
+                String low = stNames.get(i).toLowerCase(Locale.ROOT);
+                if (low.contains("5 live") || low.contains("radio 5") || low.contains("5live")) {
+                    initActIdx = i;
+                    break;
+                }
+            }
+        }
+        actSpinner.setSelection(initActIdx);
+        layout.addView(actSpinner);
+
+        AlertDialog.Builder dlg = new AlertDialog.Builder(this)
+                .setTitle(editIdx >= 0 ? "Edit Radio Routine" : "New Radio Routine")
+                .setView(sv)
+                .setPositiveButton("Save Routine", (d, w) -> {
+                    try {
+                        JSONArray pickedDays = new JSONArray();
+                        for (int i = 0; i < 7; i++) {
+                            if (dayCbs[i].isChecked()) pickedDays.put(dayValues[i]);
+                        }
+                        if (pickedDays.length() == 0) {
+                            Toast.makeText(PlayerActivity.this, "Select at least one day", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        int ifPos = Math.max(0, ifSpinner.getSelectedItemPosition());
+                        int actPos = Math.max(0, actSpinner.getSelectedItemPosition());
+                        JSONObject item = new JSONObject();
+                        item.put("id", (existing != null && existing.has("id")) ? existing.optString("id") : ("r_" + System.currentTimeMillis()));
+                        item.put("enabled", enabledCb.isChecked());
+                        item.put("hour", chosenTime[0]);
+                        item.put("minute", chosenTime[1]);
+                        item.put("days", pickedDays);
+                        item.put("ifStationName", ifCondNames.get(ifPos));
+                        item.put("ifStationUrl", ifCondUrls.get(ifPos));
+                        item.put("action", actTypes.get(actPos));
+                        item.put("toStationName", actNames.get(actPos));
+                        item.put("toStationUrl", actUrls.get(actPos));
+
+                        JSONArray all = loadRadioRoutinesArray();
+                        if (editIdx >= 0 && editIdx < all.length()) {
+                            all.put(editIdx, item);
+                        } else {
+                            all.put(item);
+                        }
+                        saveRadioRoutinesArray(all);
+                        Toast.makeText(PlayerActivity.this, "Radio Routine Saved!", Toast.LENGTH_SHORT).show();
+                        showRadioRoutinesDialog();
+                    } catch (Exception e) {
+                        Toast.makeText(PlayerActivity.this, "Could not save routine", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", (d, w) -> showRadioRoutinesDialog());
+
+        if (editIdx >= 0) {
+            dlg.setNeutralButton("Delete", (d, w) -> {
+                JSONArray all = loadRadioRoutinesArray();
+                JSONArray next = new JSONArray();
+                for (int k = 0; k < all.length(); k++) {
+                    if (k != editIdx) next.put(all.opt(k));
+                }
+                saveRadioRoutinesArray(next);
+                Toast.makeText(PlayerActivity.this, "Routine Deleted", Toast.LENGTH_SHORT).show();
+                showRadioRoutinesDialog();
+            });
+        }
+        dlg.show();
+    }
+
     private void showStationMenuDialog(final int curIdx, final String curName, final String curUrl) {
+        int activeRoutines = countActiveRadioRoutines();
+        String routineLabel = activeRoutines > 0
+                ? "Radio Routines (" + activeRoutines + " active)"
+                : "Radio Routines (Auto-Switch / Sleep)";
         String[] items = new String[]{
+                routineLabel,
                 "+ Add New Station",
                 "Edit Selected (" + (curName != null && !curName.isEmpty() ? curName : "None") + ")",
                 "Save Stations JSON to Downloads (proscan_radio_stations.json)",
@@ -876,18 +1301,20 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                 .setTitle("Radio Station Manager")
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
-                        openAddOrEditStationDialog(-1, "", "");
+                        showRadioRoutinesDialog();
                     } else if (which == 1) {
+                        openAddOrEditStationDialog(-1, "", "");
+                    } else if (which == 2) {
                         if (curIdx >= 0 && curName != null && !curName.isEmpty()) {
                             openAddOrEditStationDialog(curIdx, curName, curUrl);
                         } else {
                             openAddOrEditStationDialog(-1, "", "");
                         }
-                    } else if (which == 2) {
+                    } else if (which == 3) {
                         if (playerWeb != null) {
                             playerWeb.evaluateJavascript("if(window.PlayerBridge)window.PlayerBridge.saveStationsJson(JSON.stringify(window.__radioStations), true);", null);
                         }
-                    } else if (which == 3) {
+                    } else if (which == 4) {
                         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                         intent.addCategory(Intent.CATEGORY_OPENABLE);
                         intent.setType("*/*");
@@ -3710,6 +4137,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onDestroy() {
+        MainActivity.PriorityRadioEngine.setStationChangeListener(null);
         try { if (sensorManager != null) sensorManager.unregisterListener(this); } catch (Exception ignored) {}
         try { unregisterReceiver(noisyAudioReceiver); } catch (Exception ignored) {}
         try {

@@ -56,6 +56,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -69,6 +70,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Calendar;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -84,6 +86,106 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static WebView sMainWebViewRef = null;
 
     public static final class PriorityRadioEngine {
+        public interface StationChangeListener {
+            void onStationChanged(String url, String name, boolean playing, String reason);
+        }
+
+        private static volatile StationChangeListener stationChangeListener = null;
+        private static final Map<String, String> lastFiredRoutineKeys = new HashMap<>();
+        private static volatile long lastRoutineCheckMs = 0L;
+
+        public static void setStationChangeListener(StationChangeListener listener) {
+            stationChangeListener = listener;
+        }
+
+        public static void clearRoutineFireHistory() {
+            synchronized (PriorityRadioEngine.class) {
+                lastFiredRoutineKeys.clear();
+                lastRoutineCheckMs = 0L;
+            }
+        }
+
+        private static void notifyStationChanged(final String url, final String name, final boolean playing, final String reason) {
+            final StationChangeListener l = stationChangeListener;
+            if (l != null) {
+                handler.post(() -> {
+                    try { l.onStationChanged(url != null ? url : "", name != null ? name : "", playing, reason != null ? reason : ""); } catch (Exception ignored) {}
+                });
+            }
+        }
+
+        private static boolean stationMatchesCondition(String activeUrl, String activeName, String condUrl, String condName) {
+            String cu = condUrl != null ? condUrl.trim() : "";
+            String cn = condName != null ? condName.trim() : "";
+            if (cu.isEmpty() && cn.isEmpty()) return true;
+            String au = activeUrl != null ? activeUrl.trim() : "";
+            String an = activeName != null ? activeName.trim() : "";
+            if (!cu.isEmpty() && au.equalsIgnoreCase(cu)) return true;
+            if (!cn.isEmpty() && an.equalsIgnoreCase(cn)) return true;
+            if (!cn.isEmpty() && !an.isEmpty() && an.toLowerCase(Locale.ROOT).contains(cn.toLowerCase(Locale.ROOT))) return true;
+            return false;
+        }
+
+        private static void checkRadioRoutinesLocked(long nowMs) {
+            if (nowMs - lastRoutineCheckMs < 5000L) return;
+            lastRoutineCheckMs = nowMs;
+            if (cachedPrefs == null || !userRequestedPlay || activeStationUrl == null || activeStationUrl.isEmpty()) return;
+            String raw = cachedPrefs.getString("radio_routines_json", "");
+            if (raw == null || raw.trim().length() < 3) return;
+            try {
+                JSONArray arr = new JSONArray(raw);
+                if (arr.length() == 0) return;
+                Calendar cal = Calendar.getInstance();
+                int dow = cal.get(Calendar.DAY_OF_WEEK);
+                int hour = cal.get(Calendar.HOUR_OF_DAY);
+                int minute = cal.get(Calendar.MINUTE);
+                String fireKey = cal.get(Calendar.YEAR) + "-" + cal.get(Calendar.DAY_OF_YEAR) + "-" + hour + "-" + minute;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject r = arr.optJSONObject(i);
+                    if (r == null || !r.optBoolean("enabled", true)) continue;
+                    if (r.optInt("hour", -1) != hour || r.optInt("minute", -1) != minute) continue;
+                    JSONArray days = r.optJSONArray("days");
+                    boolean dayMatch = false;
+                    if (days != null) {
+                        for (int d = 0; d < days.length(); d++) {
+                            if (days.optInt(d, -1) == dow) {
+                                dayMatch = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!dayMatch) continue;
+                    String condUrl = r.optString("ifStationUrl", "");
+                    String condName = r.optString("ifStationName", "");
+                    if (!stationMatchesCondition(activeStationUrl, activeStationName, condUrl, condName)) continue;
+                    String rid = r.optString("id", "idx_" + i);
+                    if (fireKey.equals(lastFiredRoutineKeys.get(rid))) continue;
+                    lastFiredRoutineKeys.put(rid, fireKey);
+                    final String action = r.optString("action", "switch");
+                    final String toUrl = r.optString("toStationUrl", "").trim();
+                    final String toName = r.optString("toStationName", "RADIO").trim();
+                    if ("stop".equalsIgnoreCase(action)) {
+                        handler.post(() -> {
+                            stopStation();
+                            notifyStationChanged("", "", false, "routine_stop");
+                            if (cachedAppContext != null) {
+                                Toast.makeText(cachedAppContext, "Radio Routine: Stopped radio", Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    } else if (!toUrl.isEmpty() && !toUrl.equalsIgnoreCase(activeStationUrl)) {
+                        handler.post(() -> {
+                            if (cachedAppContext != null) {
+                                startStation(cachedAppContext, cachedPrefs, toUrl, toName, () -> notifyStationChanged(toUrl, toName, true, "routine_switch"), null);
+                                notifyStationChanged(toUrl, toName, true, "routine_switch");
+                                Toast.makeText(cachedAppContext, "Radio Routine: Switched to " + toName, Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    }
+                    break;
+                }
+            } catch (Exception ignored) {}
+        }
+
         private static MediaPlayer radioPlayer = null;
         private static Context cachedAppContext = null;
         private static volatile boolean isWebFallbackPlaying = false;
@@ -148,6 +250,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         if (isPlaying && !isScannerRxActive && !isTtsSpeaking && !isWaitingForPendingTts && !restoreScheduled) {
                             applyCurrentVolumeLocked(cachedPrefs);
                         }
+                        checkRadioRoutinesLocked(now);
                         if (isPlaying && !isWebFallbackPlaying && radioPlayer != null) {
                             boolean mpPlaying = false;
                             try { mpPlaying = radioPlayer.isPlaying(); } catch (Exception ignored) {}
@@ -1393,6 +1496,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (!rad.isEmpty() && !ws.has("proscan_radio_stations_v3")) {
                 ws.put("proscan_radio_stations_v3", rad);
             }
+            String routinesJson = prefs.getString("radio_routines_json", "");
+            if (!routinesJson.isEmpty()) {
+                root.put("radio_routines_json", routinesJson);
+                ws.put("proscan_radio_routines_v1", routinesJson);
+            }
             String nativePresets = prefs.getString("saved_presets_json", "");
             long nativePresetsTs = prefs.getLong("saved_presets_ts", 0L);
             String incomingPresets = ws.optString("proscan_theme_presets_v1", "");
@@ -1581,7 +1689,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (webStorage.has("proscan_radio_stations_v3")) {
                     ed.putString("radio_stations_json", webStorage.optString("proscan_radio_stations_v3", ""));
                 }
+                if (root.has("radio_routines_json")) {
+                    ed.putString("radio_routines_json", root.optString("radio_routines_json", "[]"));
+                } else if (webStorage.has("proscan_radio_routines_v1")) {
+                    ed.putString("radio_routines_json", webStorage.optString("proscan_radio_routines_v1", "[]"));
+                }
                 ed.putString("shared_web_storage", webStorage.toString()).putString("last_backup_json", root.toString());
+            } else if (root.has("radio_routines_json")) {
+                ed.putString("radio_routines_json", root.optString("radio_routines_json", "[]"));
             }
             ed.putBoolean("pending_backup_restore", true);
             ed.apply();
@@ -1923,6 +2038,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                 root.put("scanner_dsp_on", prefs.getBoolean("scanner_dsp_on", true));
                 root.put("archive_deck_idx", arcDeckPref);
                 root.put("radio_deck_idx", radDeckPref);
+                String curRoutines = prefs.getString("radio_routines_json", "");
+                if (!curRoutines.isEmpty()) {
+                    root.put("radio_routines_json", curRoutines);
+                    ws.put("proscan_radio_routines_v1", curRoutines);
+                }
                 if (!nativePresets.isEmpty() && !"{}".equals(nativePresets.trim())) {
                     root.put("saved_presets_json", nativePresets);
                     root.put("saved_presets_ts", nativePresetsTs);
