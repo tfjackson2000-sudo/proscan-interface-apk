@@ -44,6 +44,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -358,6 +359,49 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         }
 
+        public static boolean isUserRequestedPlay() {
+            return userRequestedPlay && activeStationUrl != null && !activeStationUrl.isEmpty();
+        }
+
+        public static void recoverAfterInterruption(final Context context, final SharedPreferences prefs) {
+            if (context != null) cachedAppContext = context.getApplicationContext();
+            if (prefs != null) cachedPrefs = prefs;
+            synchronized (PriorityRadioEngine.class) {
+                if (!userRequestedPlay || activeStationUrl == null || activeStationUrl.isEmpty()) return;
+                if (isWebFallbackPlaying && sMainWebViewRef != null) {
+                    applyCurrentVolumeLocked(cachedPrefs);
+                    handler.post(() -> {
+                        try {
+                            if (sMainWebViewRef != null) {
+                                sMainWebViewRef.evaluateJavascript(
+                                        "try{if(window.__mainBgRadio && (window.__mainBgRadio.paused || window.__mainBgRadio.ended || window.__mainBgRadio.readyState<2)){window.__mainBgRadio.load();window.__mainBgRadio.play().catch(function(){});}}catch(e){}",
+                                        null
+                                );
+                            }
+                        } catch (Exception ignored) {}
+                    });
+                    return;
+                }
+                boolean mpPlaying = false;
+                try { mpPlaying = (radioPlayer != null && radioPlayer.isPlaying()); } catch (Exception ignored) {}
+                if (mpPlaying) {
+                    applyCurrentVolumeLocked(cachedPrefs);
+                } else if (cachedAppContext != null) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastReconnectAttemptMs > 4000L) {
+                        lastReconnectAttemptMs = now;
+                        final String retryUrl = activeStationUrl;
+                        final String retryName = activeStationName;
+                        handler.postDelayed(() -> {
+                            if (userRequestedPlay && !retryUrl.isEmpty()) {
+                                startStation(cachedAppContext, cachedPrefs, retryUrl, retryName, null, null);
+                            }
+                        }, 600);
+                    }
+                }
+            }
+        }
+
         public static synchronized String getActiveStationUrl() {
             return activeStationUrl != null ? activeStationUrl : "";
         }
@@ -564,9 +608,14 @@ public class MainActivity extends Activity implements SensorEventListener {
             return current;
         }
     }
+    private FrameLayout rootContainer;
     private WebView webView;
     private SharedPreferences prefs;
     private AudioManager audioManager;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback = null;
+    private volatile boolean pendingAutoResumeScannerAudio = false;
+    private volatile long lastAudioRecoveryMs = 0L;
     private SensorManager sensorManager;
     private Sensor tiltSensor;
     private float smoothTiltX = 0f;
@@ -825,6 +874,41 @@ public class MainActivity extends Activity implements SensorEventListener {
         });
     }
 
+    private final AudioManager.OnAudioFocusChangeListener scannerAudioFocusListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            // Alarm, call, or notification finished — bounce Chromium WebAudio output sink & recover streams
+            recoverAudioAfterInterruption("focus_gain");
+        }
+    };
+
+    private void recoverAudioAfterInterruption(final String reason) {
+        mainHandler.post(() -> {
+            boolean wantScanner = scannerAudioConnected;
+            boolean wantRadio = PriorityRadioEngine.isUserRequestedPlay();
+            if (!wantScanner && !wantRadio) return;
+            long now = System.currentTimeMillis();
+            if (now - lastAudioRecoveryMs < 1200L) return;
+            lastAudioRecoveryMs = now;
+            setBgServiceRunning(true);
+            if (wantRadio) {
+                PriorityRadioEngine.recoverAfterInterruption(MainActivity.this, prefs);
+            }
+            if (wantScanner && webView != null) {
+                final String safeReason = JSONObject.quote(reason != null ? reason : "auto");
+                Runnable kickScannerJs = () -> {
+                    if (webView != null && scannerAudioConnected) {
+                        webView.evaluateJavascript(
+                                "try{if(window.__recoverScannerAudioPipeline)window.__recoverScannerAudioPipeline(" + safeReason + ");}catch(e){}",
+                                null
+                        );
+                    }
+                };
+                kickScannerJs.run();
+                mainHandler.postDelayed(kickScannerJs, 1400L);
+            }
+        });
+    }
+
     private synchronized void acquireScannerWakeAndWifiLocks() {
         try {
             if (audioManager != null) {
@@ -837,12 +921,12 @@ public class MainActivity extends Activity implements SensorEventListener {
                                         .build())
                                 .setAcceptsDelayedFocusGain(true)
                                 .setWillPauseWhenDucked(false)
-                                .setOnAudioFocusChangeListener(fc -> {}, mainHandler)
+                                .setOnAudioFocusChangeListener(scannerAudioFocusListener, mainHandler)
                                 .build();
                     }
                     audioManager.requestAudioFocus(scannerAudioFocusReq);
                 } else {
-                    audioManager.requestAudioFocus(fc -> {}, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+                    audioManager.requestAudioFocus(scannerAudioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
                 }
             }
             if (scannerCpuLock == null) {
@@ -1052,23 +1136,86 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     };
 
+    private boolean hasExternalHeadphoneOutput() {
+        try {
+            if (audioManager != null && Build.VERSION.SDK_INT >= 23) {
+                AudioDeviceInfo[] outs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                if (outs != null) {
+                    for (AudioDeviceInfo dev : outs) {
+                        int t = dev.getType();
+                        if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                                || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                                || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                                || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                                || t == 26
+                                || t == 27) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private final Runnable debouncedBtDisconnectCheck = new Runnable() {
+        @Override
+        public void run() {
+            if (!hasExternalHeadphoneOutput()) {
+                forceStopScannerOnHeadphoneDisconnect();
+            } else {
+                recoverAudioAfterInterruption("bt_still_connected");
+            }
+        }
+    };
+
     private final AudioDeviceCallback btDeviceCallback = new AudioDeviceCallback() {
         @Override
-        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
-            if (removedDevices == null) return;
-            for (AudioDeviceInfo dev : removedDevices) {
+        public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            if (addedDevices == null) return;
+            for (AudioDeviceInfo dev : addedDevices) {
                 int t = dev.getType();
                 if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
                         || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
                         || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
                         || t == AudioDeviceInfo.TYPE_USB_HEADSET
                         || t == 26
                         || t == 27) {
-                    forceStopScannerOnHeadphoneDisconnect();
+                    mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
+                    if (scannerAudioConnected || PriorityRadioEngine.isUserRequestedPlay()) {
+                        mainHandler.postDelayed(() -> recoverAudioAfterInterruption("bt_reconnected"), 600L);
+                    }
                     break;
                 }
             }
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            if (removedDevices == null) return;
+            // Ignore TYPE_BLUETOOTH_SCO (hands-free call profile) which drops/renegotiates overnight without disconnecting media A2DP
+            boolean mediaHeadphoneRemoved = false;
+            for (AudioDeviceInfo dev : removedDevices) {
+                int t = dev.getType();
+                if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                        || t == 26
+                        || t == 27) {
+                    mediaHeadphoneRemoved = true;
+                    break;
+                }
+            }
+            if (!mediaHeadphoneRemoved) return;
+            if (hasExternalHeadphoneOutput()) {
+                // Another headphone/earbud output is still active — keep playing and gently kick audio sink
+                recoverAudioAfterInterruption("bt_partial_change");
+                return;
+            }
+            // Brief 1.5s debounce so transient overnight BT glitches don't kill playback
+            mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
+            mainHandler.postDelayed(debouncedBtDisconnectCheck, 1500L);
         }
     };
 
@@ -1078,8 +1225,15 @@ public class MainActivity extends Activity implements SensorEventListener {
         @Override
         public void run() {
             if (webView != null) {
-                if ((injectorTickCount++ % 5) == 0) {
-                    injectEnhancements();
+                if ((injectorTickCount++ % 25) == 0) {
+                    webView.evaluateJavascript(
+                            "(document.getElementById('btn-audio-toggle')&&document.getElementById('btn-audio-toggle').__vlcUnifiedHooked&&window.__bgTickSquelchAndLog)?'1':'0'",
+                            val -> {
+                                if (!"\"1\"".equals(val)) {
+                                    injectEnhancements();
+                                }
+                            }
+                    );
                 }
                 if (scannerAudioConnected || PriorityRadioEngine.isRadioPlaying()) {
                     webView.evaluateJavascript(
@@ -1088,7 +1242,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     );
                 }
             }
-            mainHandler.postDelayed(this, 120);
+            mainHandler.postDelayed(this, 150);
         }
     };
 
@@ -1138,40 +1292,31 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
+        rootContainer = root;
 
-        webView = new WebView(this) {
-            @Override
-            public void setKeepScreenOn(boolean keepScreenOn) {
-                super.setKeepScreenOn(userWakeLockEnabled);
-            }
-
-            @Override
-            protected void onWindowVisibilityChanged(int visibility) {
-                super.onWindowVisibilityChanged(View.VISIBLE);
-            }
-
-            @Override
-            public void onWindowFocusChanged(boolean hasWindowFocus) {
-                super.onWindowFocusChanged(true);
-            }
-
-            @Override
-            public void onPause() {
-            }
-
-            @Override
-            public void pauseTimers() {
-            }
-        };
+        webView = createConfiguredWebView();
         sMainWebViewRef = webView;
-        webView.setKeepScreenOn(false);
-        setupWebView();
         root.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
         ));
 
         setContentView(root);
+
+        try {
+            connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (connectivityManager != null && Build.VERSION.SDK_INT >= 24) {
+                networkCallback = new ConnectivityManager.NetworkCallback() {
+                    @Override
+                    public void onAvailable(Network network) {
+                        if (scannerAudioConnected || PriorityRadioEngine.isUserRequestedPlay()) {
+                            mainHandler.postDelayed(() -> recoverAudioAfterInterruption("network_available"), 1800L);
+                        }
+                    }
+                };
+                connectivityManager.registerDefaultNetworkCallback(networkCallback);
+            }
+        } catch (Exception ignored) {}
 
         userWakeLockEnabled = prefs.getBoolean("wake_lock_on", true);
         if (userWakeLockEnabled) {
@@ -1899,11 +2044,19 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void closeAndExitApp() {
         scannerAudioConnected = false;
+        mainHandler.removeCallbacks(periodicInjector);
+        mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
         PriorityRadioEngine.stopStation();
         setBgServiceRunning(false);
         releaseScannerWakeAndWifiLocks();
         try { if (sensorManager != null) sensorManager.unregisterListener(this); } catch (Exception ignored) {}
         try { unregisterReceiver(noisyAudioReceiver); } catch (Exception ignored) {}
+        try {
+            if (connectivityManager != null && networkCallback != null && Build.VERSION.SDK_INT >= 24) {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+                networkCallback = null;
+            }
+        } catch (Exception ignored) {}
         try {
             if (audioManager != null && Build.VERSION.SDK_INT >= 23) {
                 audioManager.unregisterAudioDeviceCallback(btDeviceCallback);
@@ -1915,6 +2068,65 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) finishAndRemoveTask();
         else finish();
         System.exit(0);
+    }
+
+    private WebView createConfiguredWebView() {
+        WebView wv = new WebView(this) {
+            @Override
+            public void setKeepScreenOn(boolean keepScreenOn) {
+                super.setKeepScreenOn(userWakeLockEnabled);
+            }
+
+            @Override
+            protected void onWindowVisibilityChanged(int visibility) {
+                super.onWindowVisibilityChanged(View.VISIBLE);
+            }
+
+            @Override
+            public void onWindowFocusChanged(boolean hasWindowFocus) {
+                super.onWindowFocusChanged(true);
+            }
+
+            @Override
+            public void onPause() {
+            }
+
+            @Override
+            public void pauseTimers() {
+            }
+        };
+        wv.setKeepScreenOn(userWakeLockEnabled);
+        webView = wv;
+        setupWebView();
+        return wv;
+    }
+
+    private void recoverWebViewAfterRendererGone() {
+        try {
+            if (scannerAudioConnected) {
+                pendingAutoResumeScannerAudio = true;
+            }
+            if (rootContainer != null && webView != null) {
+                rootContainer.removeView(webView);
+                try { webView.destroy(); } catch (Exception ignored) {}
+            }
+            webView = createConfiguredWebView();
+            sMainWebViewRef = webView;
+            if (rootContainer != null) {
+                rootContainer.addView(webView, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                ));
+            }
+            String urlToLoad = activeServerUrl;
+            if (urlToLoad == null || urlToLoad.isEmpty()) {
+                urlToLoad = prefs.getString("local_url", "");
+                if (urlToLoad.isEmpty()) urlToLoad = prefs.getString("tailscale_url", "");
+            }
+            if (urlToLoad != null && !urlToLoad.isEmpty()) {
+                webView.loadUrl(normalizeUrl(urlToLoad));
+            }
+        } catch (Exception ignored) {}
     }
 
     private void setupWebView() {
@@ -1952,6 +2164,20 @@ public class MainActivity extends Activity implements SensorEventListener {
                 super.onPageFinished(view, url);
                 injectEnhancements();
                 pollHistoryLogNatively();
+                if (pendingAutoResumeScannerAudio) {
+                    pendingAutoResumeScannerAudio = false;
+                    mainHandler.postDelayed(() -> {
+                        if (webView != null) {
+                            webView.evaluateJavascript("try{if(window.__setScannerAudioState)window.__setScannerAudioState(true);}catch(e){}", null);
+                        }
+                    }, 900L);
+                }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                mainHandler.post(() -> recoverWebViewAfterRendererGone());
+                return true;
             }
         });
 
@@ -3276,12 +3502,133 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        renderAudioLabel();\n");
         js.append("        if (window.__syncPwrGlowState) window.__syncPwrGlowState();\n");
         js.append("      };\n");
+        js.append("      window.__lastAudioCtxBounceMs = 0;\n");
+        js.append("      window.__lastStreamReconnectMs = 0;\n");
+        js.append("      window.__scannerAudioSawInterruption = false;\n");
+        js.append("      window.__bounceAudioContextOutput = function() {\n");
+        js.append("        try {\n");
+        js.append("          var p = document.getElementById('audio_player');\n");
+        js.append("          if (p) { p.muted = false; if (p.volume < 0.99) p.volume = 1.0; }\n");
+        js.append("          if (typeof setupAudioDetection === 'function' && !window.audioContext) setupAudioDetection();\n");
+        js.append("          if (window.__applyScannerDspRouting) window.__applyScannerDspRouting();\n");
+        js.append("          if (window.audioContext && window.analyser) {\n");
+        js.append("            try { window.analyser.connect(window.audioContext.destination); } catch(e) {}\n");
+        js.append("          }\n");
+        js.append("          if (window.audioContext) {\n");
+        js.append("            var nowB = Date.now();\n");
+        js.append("            if (nowB - (window.__lastAudioCtxBounceMs || 0) > 2200) {\n");
+        js.append("              window.__lastAudioCtxBounceMs = nowB;\n");
+        js.append("              if (window.audioContext.state === 'suspended' || window.audioContext.state === 'interrupted') {\n");
+        js.append("                window.audioContext.resume().catch(function(){});\n");
+        js.append("              } else if (typeof window.audioContext.suspend === 'function') {\n");
+        js.append("                window.audioContext.suspend().then(function() {\n");
+        js.append("                  if (window.audioContext) return window.audioContext.resume();\n");
+        js.append("                }).catch(function() {\n");
+        js.append("                  try { if (window.audioContext) window.audioContext.resume(); } catch(e) {}\n");
+        js.append("                });\n");
+        js.append("              }\n");
+        js.append("            }\n");
+        js.append("          }\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      window.__reconnectScannerAudioStream = function(reason) {\n");
+        js.append("        try {\n");
+        js.append("          if (typeof isConnected === 'undefined' || !isConnected) return;\n");
+        js.append("          var nowR = Date.now();\n");
+        js.append("          if (nowR - (window.__lastStreamReconnectMs || 0) < 4000) return;\n");
+        js.append("          window.__lastStreamReconnectMs = nowR;\n");
+        js.append("          var p = document.getElementById('audio_player');\n");
+        js.append("          if (!p) return;\n");
+        js.append("          var rawSrc = window.__scannerStreamBaseUrl || p.currentSrc || p.src || '';\n");
+        js.append("          if (!rawSrc) {\n");
+        js.append("            var srcEl = p.querySelector('source');\n");
+        js.append("            if (srcEl && srcEl.src) rawSrc = srcEl.src;\n");
+        js.append("          }\n");
+        js.append("          if (rawSrc) {\n");
+        js.append("            window.__scannerStreamBaseUrl = rawSrc;\n");
+        js.append("            p.pause();\n");
+        js.append("            p.removeAttribute('src');\n");
+        js.append("            p.load();\n");
+        js.append("            p.src = rawSrc;\n");
+        js.append("            p.muted = false; p.volume = 1.0;\n");
+        js.append("            p.load();\n");
+        js.append("            p.play().catch(function(){});\n");
+        js.append("          } else {\n");
+        js.append("            p.muted = false; p.volume = 1.0;\n");
+        js.append("            p.load();\n");
+        js.append("            p.play().catch(function(){});\n");
+        js.append("          }\n");
+        js.append("          setTimeout(function() { if (window.__bounceAudioContextOutput) window.__bounceAudioContextOutput(); }, 650);\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      window.__recoverScannerAudioPipeline = function(reason) {\n");
+        js.append("        try {\n");
+        js.append("          if (typeof isConnected === 'undefined' || !isConnected) return;\n");
+        js.append("          var p = document.getElementById('audio_player');\n");
+        js.append("          if (!p) return;\n");
+        js.append("          p.muted = false; if (p.volume < 0.99) p.volume = 1.0;\n");
+        js.append("          window.__bounceAudioContextOutput();\n");
+        js.append("          if (p.paused || p.ended || p.error || p.readyState < 2) {\n");
+        js.append("            window.__reconnectScannerAudioStream(reason || 'recover');\n");
+        js.append("          }\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      (function hookPlayerRecoveryEvents() {\n");
+        js.append("        var p = document.getElementById('audio_player');\n");
+        js.append("        if (!p || p.__recoveryEventsHooked) return;\n");
+        js.append("        p.__recoveryEventsHooked = true;\n");
+        js.append("        var markInt = function() { if (typeof isConnected !== 'undefined' && isConnected) window.__scannerAudioSawInterruption = true; };\n");
+        js.append("        p.addEventListener('pause', markInt);\n");
+        js.append("        p.addEventListener('stalled', markInt);\n");
+        js.append("        p.addEventListener('error', function() {\n");
+        js.append("          markInt();\n");
+        js.append("          setTimeout(function() { if (window.__reconnectScannerAudioStream) window.__reconnectScannerAudioStream('media_error'); }, 1800);\n");
+        js.append("        });\n");
+        js.append("        p.addEventListener('ended', function() {\n");
+        js.append("          markInt();\n");
+        js.append("          setTimeout(function() { if (window.__reconnectScannerAudioStream) window.__reconnectScannerAudioStream('media_ended'); }, 1200);\n");
+        js.append("        });\n");
+        js.append("        p.addEventListener('playing', function() {\n");
+        js.append("          try {\n");
+        js.append("            if (!window.__scannerStreamBaseUrl && (p.currentSrc || p.src)) {\n");
+        js.append("              window.__scannerStreamBaseUrl = (p.currentSrc || p.src);\n");
+        js.append("            }\n");
+        js.append("            if (typeof isConnected !== 'undefined' && isConnected && window.__scannerAudioSawInterruption) {\n");
+        js.append("              window.__scannerAudioSawInterruption = false;\n");
+        js.append("              setTimeout(function() { if (window.__bounceAudioContextOutput) window.__bounceAudioContextOutput(); }, 350);\n");
+        js.append("            }\n");
+        js.append("          } catch(e) {}\n");
+        js.append("        });\n");
+        js.append("      })();\n");
         js.append("      renderAudioLabel();\n");
+        js.append("      var __wdLastCt = -1, __wdLastAdvMs = Date.now(), __wdPausedTicks = 0;\n");
         js.append("      setInterval(function() {\n");
         js.append("        if (typeof isConnected !== 'undefined' && isConnected) {\n");
         js.append("          var p = document.getElementById('audio_player');\n");
-        js.append("          if (p && p.paused) { try { p.play().catch(function(){}); } catch(e){} }\n");
-        js.append("          if (window.audioContext && window.audioContext.state === 'suspended') { try { window.audioContext.resume(); } catch(e){} }\n");
+        js.append("          if (p) {\n");
+        js.append("            p.muted = false; if (p.volume < 0.99) p.volume = 1.0;\n");
+        js.append("            if (p.paused) {\n");
+        js.append("              __wdPausedTicks++;\n");
+        js.append("              try { p.play().catch(function(){}); } catch(e){}\n");
+        js.append("              if (__wdPausedTicks >= 2 && window.__reconnectScannerAudioStream) {\n");
+        js.append("                __wdPausedTicks = 0;\n");
+        js.append("                window.__reconnectScannerAudioStream('paused_stuck');\n");
+        js.append("              }\n");
+        js.append("            } else {\n");
+        js.append("              __wdPausedTicks = 0;\n");
+        js.append("              var ct = p.currentTime;\n");
+        js.append("              if (typeof ct === 'number' && !isNaN(ct) && ct !== __wdLastCt) {\n");
+        js.append("                __wdLastCt = ct;\n");
+        js.append("                __wdLastAdvMs = Date.now();\n");
+        js.append("              } else if (Date.now() - __wdLastAdvMs > 10000) {\n");
+        js.append("                __wdLastAdvMs = Date.now();\n");
+        js.append("                if (window.__reconnectScannerAudioStream) window.__reconnectScannerAudioStream('stalled_10s');\n");
+        js.append("              }\n");
+        js.append("            }\n");
+        js.append("          }\n");
+        js.append("          if (window.audioContext && (window.audioContext.state === 'suspended' || window.audioContext.state === 'interrupted')) { try { window.audioContext.resume(); } catch(e){} }\n");
+        js.append("        } else {\n");
+        js.append("          __wdPausedTicks = 0; __wdLastAdvMs = Date.now();\n");
         js.append("        }\n");
         js.append("      }, 2500);\n");
         js.append("      window.__stopScannerAudioFromBt = function() { window.__setScannerAudioState(false); };\n");
@@ -3635,8 +3982,16 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacks(periodicInjector);
+        mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
         try { if (sensorManager != null) sensorManager.unregisterListener(this); } catch (Exception ignored) {}
         try { unregisterReceiver(noisyAudioReceiver); } catch (Exception ignored) {}
+        try {
+            if (connectivityManager != null && networkCallback != null && Build.VERSION.SDK_INT >= 24) {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+                networkCallback = null;
+            }
+        } catch (Exception ignored) {}
         try {
             if (audioManager != null && Build.VERSION.SDK_INT >= 23) {
                 audioManager.unregisterAudioDeviceCallback(btDeviceCallback);

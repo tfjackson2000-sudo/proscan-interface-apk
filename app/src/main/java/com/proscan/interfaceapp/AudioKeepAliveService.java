@@ -6,6 +6,10 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
@@ -16,16 +20,42 @@ public class AudioKeepAliveService extends Service {
     private static final String CHANNEL_ID = "proscan_audio_channel";
     private PowerManager.WakeLock cpuWakeLock;
     private WifiManager.WifiLock wifiLock;
+    private MediaSession mediaSession;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        ensureMediaSession();
         acquireLocks();
+    }
+
+    private void ensureMediaSession() {
+        try {
+            if (mediaSession == null) {
+                mediaSession = new MediaSession(this, "ProScanAudioSession");
+                mediaSession.setFlags(
+                        MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+                );
+                mediaSession.setMetadata(new MediaMetadata.Builder()
+                        .putString(MediaMetadata.METADATA_KEY_TITLE, "ProScan Interface")
+                        .putString(MediaMetadata.METADATA_KEY_ARTIST, "Scanner & Priority Radio Audio")
+                        .build());
+            }
+            PlaybackState state = new PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP)
+                    .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                    .build();
+            mediaSession.setPlaybackState(state);
+            if (!mediaSession.isActive()) {
+                mediaSession.setActive(true);
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         createChannelIfNeeded();
+        ensureMediaSession();
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pendingIntent = PendingIntent.getActivity(
@@ -37,15 +67,24 @@ public class AudioKeepAliveService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
 
-        Notification notification = builder
+        builder
                 .setContentTitle("ProScan Interface")
                 .setContentText("Scanner & Priority Radio Audio Engine Active")
                 .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
                 .setContentIntent(pendingIntent)
-                .setOngoing(true)
-                .build();
+                .setOngoing(true);
 
-        startForeground(1001, notification);
+        if (mediaSession != null) {
+            builder.setStyle(new Notification.MediaStyle().setMediaSession(mediaSession.getSessionToken()));
+        }
+
+        Notification notification = builder.build();
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        } else {
+            startForeground(1001, notification);
+        }
         acquireLocks();
         return START_STICKY;
     }
@@ -92,6 +131,13 @@ public class AudioKeepAliveService extends Service {
 
     @Override
     public void onDestroy() {
+        try {
+            if (mediaSession != null) {
+                mediaSession.setActive(false);
+                mediaSession.release();
+                mediaSession = null;
+            }
+        } catch (Exception ignored) {}
         try {
             if (cpuWakeLock != null && cpuWakeLock.isHeld()) cpuWakeLock.release();
             if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();

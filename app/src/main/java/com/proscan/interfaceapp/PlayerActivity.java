@@ -127,6 +127,11 @@ public class PlayerActivity extends Activity implements SensorEventListener {
     private boolean bedroomLampOn = false;
 
     private final AudioManager.OnAudioFocusChangeListener focusChangeListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            if (MainActivity.PriorityRadioEngine.isUserRequestedPlay()) {
+                MainActivity.PriorityRadioEngine.recoverAfterInterruption(PlayerActivity.this, prefs);
+            }
+        }
     };
 
     @Override
@@ -454,23 +459,80 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         }
     };
 
+    private boolean hasExternalHeadphoneOutput() {
+        try {
+            if (audioManager != null && Build.VERSION.SDK_INT >= 23) {
+                AudioDeviceInfo[] outs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                if (outs != null) {
+                    for (AudioDeviceInfo dev : outs) {
+                        int t = dev.getType();
+                        if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                                || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                                || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                                || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                                || t == 26
+                                || t == 27) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private final Runnable debouncedBtDisconnectCheck = new Runnable() {
+        @Override
+        public void run() {
+            if (!hasExternalHeadphoneOutput()) {
+                forceStopAllPlayerAudioOnDisconnect();
+            } else if (MainActivity.PriorityRadioEngine.isUserRequestedPlay()) {
+                MainActivity.PriorityRadioEngine.recoverAfterInterruption(PlayerActivity.this, prefs);
+            }
+        }
+    };
+
     private final AudioDeviceCallback btDeviceCallback = new AudioDeviceCallback() {
         @Override
-        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
-            if (removedDevices == null) return;
-            for (AudioDeviceInfo dev : removedDevices) {
+        public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            if (addedDevices == null) return;
+            for (AudioDeviceInfo dev : addedDevices) {
                 int t = dev.getType();
                 if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
                         || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
                         || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
                         || t == AudioDeviceInfo.TYPE_USB_HEADSET
                         || t == 26
                         || t == 27) {
-                    forceStopAllPlayerAudioOnDisconnect();
+                    mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
+                    if (MainActivity.PriorityRadioEngine.isUserRequestedPlay()) {
+                        mainHandler.postDelayed(() -> MainActivity.PriorityRadioEngine.recoverAfterInterruption(PlayerActivity.this, prefs), 600L);
+                    }
                     break;
                 }
             }
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            if (removedDevices == null) return;
+            boolean mediaHeadphoneRemoved = false;
+            for (AudioDeviceInfo dev : removedDevices) {
+                int t = dev.getType();
+                if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                        || t == 26
+                        || t == 27) {
+                    mediaHeadphoneRemoved = true;
+                    break;
+                }
+            }
+            if (!mediaHeadphoneRemoved) return;
+            if (hasExternalHeadphoneOutput()) return;
+            mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
+            mainHandler.postDelayed(debouncedBtDisconnectCheck, 1500L);
         }
     };
 
@@ -3656,8 +3718,9 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             }
         } catch (Exception ignored) {}
         mainHandler.removeCallbacks(autoSyncRunnable);
+        mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
         stopArchiveOnlyPlayer();
-        if (!MainActivity.PriorityRadioEngine.isRadioPlaying()) {
+        if (!MainActivity.PriorityRadioEngine.isRadioPlaying() && !MainActivity.PriorityRadioEngine.isUserRequestedPlay()) {
             releasePlaybackLocks();
         }
         try {
