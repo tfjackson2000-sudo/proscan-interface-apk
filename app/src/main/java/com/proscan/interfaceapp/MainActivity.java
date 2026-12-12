@@ -3087,7 +3087,6 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         js.append("    var dispBox = document.querySelector('.scanner-display');\n");
         js.append("    if (dispBox) {\n");
-        js.append("      var clkEl = document.getElementById('display-clock-hud');\n");
         js.append("      var batEl = document.getElementById('scanner-bat-hud');\n");
         js.append("      if (!batEl) {\n");
         js.append("        batEl = document.createElement('div');\n");
@@ -3095,18 +3094,33 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        batEl.innerHTML = '<span class=\"bat-icon-box\"><span class=\"bat-icon-fill\" id=\"scanner-bat-fill\"></span></span><span id=\"scanner-bat-txt\">--%</span>';\n");
         js.append("        dispBox.appendChild(batEl);\n");
         js.append("      }\n");
-        js.append("      if (clkEl && batEl) {\n");
-        js.append("        if (clkEl.classList.contains('disconnected')) batEl.classList.add('disconnected');\n");
-        js.append("        else batEl.classList.remove('disconnected');\n");
-        js.append("      }\n");
-        js.append("      if (window.AndroidApp && typeof window.AndroidApp.getBatteryStatus === 'function') {\n");
-        js.append("        var bStr = window.AndroidApp.getBatteryStatus() || '';\n");
-        js.append("        var bTxt = document.getElementById('scanner-bat-txt');\n");
-        js.append("        var bFill = document.getElementById('scanner-bat-fill');\n");
-        js.append("        if (bTxt && bStr) bTxt.innerText = bStr;\n");
-        js.append("        if (bFill && bStr) {\n");
-        js.append("          var num = parseInt(bStr.replace(/[^0-9]/g, ''), 10) || 0;\n");
-        js.append("          bFill.style.width = Math.max(8, Math.min(100, num)) + '%';\n");
+        js.append("      window.__updateScannerBatteryHud = function() {\n");
+        js.append("        try {\n");
+        js.append("          var cEl = document.getElementById('display-clock-hud');\n");
+        js.append("          var bEl = document.getElementById('scanner-bat-hud');\n");
+        js.append("          if (bEl) {\n");
+        js.append("            var isOff = cEl ? cEl.classList.contains('disconnected') : (typeof isDisplayOn !== 'undefined' && !isDisplayOn);\n");
+        js.append("            bEl.classList.toggle('disconnected', Boolean(isOff));\n");
+        js.append("          }\n");
+        js.append("          if (window.AndroidApp && typeof window.AndroidApp.getBatteryStatus === 'function') {\n");
+        js.append("            var bStr = window.AndroidApp.getBatteryStatus() || '';\n");
+        js.append("            var bTxt = document.getElementById('scanner-bat-txt');\n");
+        js.append("            var bFill = document.getElementById('scanner-bat-fill');\n");
+        js.append("            if (bTxt && bStr) bTxt.innerText = bStr;\n");
+        js.append("            if (bFill && bStr) {\n");
+        js.append("              var num = parseInt(bStr.replace(/[^0-9]/g, ''), 10) || 0;\n");
+        js.append("              bFill.style.width = Math.max(8, Math.min(100, num)) + '%';\n");
+        js.append("            }\n");
+        js.append("          }\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      window.__updateScannerBatteryHud();\n");
+        js.append("      if (!window.__scannerBatTimerInstalled) {\n");
+        js.append("        window.__scannerBatTimerInstalled = true;\n");
+        js.append("        setInterval(window.__updateScannerBatteryHud, 10000);\n");
+        js.append("        var clkObsTarget = document.getElementById('display-clock-hud');\n");
+        js.append("        if (clkObsTarget && typeof MutationObserver !== 'undefined') {\n");
+        js.append("          new MutationObserver(window.__updateScannerBatteryHud).observe(clkObsTarget, { attributes: true, attributeFilter: ['class'] });\n");
         js.append("        }\n");
         js.append("      }\n");
         js.append("    }\n");
@@ -4086,6 +4100,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     "var dw=document.getElementById('device-wrapper');if(dw)dw.classList.remove('flipping-out');" +
                     (resumedMeter >= 0 ? "if(window.__applySigMeterStyle && window.__sigMeterStyle!==" + resumedMeter + "){window.__restoringLastLook=true;window.__applySigMeterStyle(" + resumedMeter + ",false);window.__restoringLastLook=false;}" : "") +
                     "var wb=document.getElementById('btn-wake-toggle');if(wb){isWakeLockActive=" + resumedWake + ";wb.classList.toggle('active'," + resumedWake + ");}" +
+                    "if(window.__updateScannerBatteryHud)window.__updateScannerBatteryHud();" +
                     "}catch(e){}",
                     null
             );
