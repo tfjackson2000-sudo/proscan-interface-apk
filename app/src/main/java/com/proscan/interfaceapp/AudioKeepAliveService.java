@@ -22,6 +22,7 @@ import android.view.KeyEvent;
 public class AudioKeepAliveService extends Service {
 
     public static final String ACT_PLAY_PAUSE = "com.proscan.interfaceapp.ACT_PLAY_PAUSE";
+    public static final String ACT_BT_TAP = "com.proscan.interfaceapp.ACT_BT_TAP";
     public static final String ACT_NEXT = "com.proscan.interfaceapp.ACT_NEXT";
     public static final String ACT_PREV = "com.proscan.interfaceapp.ACT_PREV";
     public static final String ACT_TOGGLE_DUCK = "com.proscan.interfaceapp.ACT_TOGGLE_DUCK";
@@ -108,7 +109,7 @@ public class AudioKeepAliveService extends Service {
                                         || code == KeyEvent.KEYCODE_HEADSETHOOK
                                         || code == KeyEvent.KEYCODE_MEDIA_PLAY
                                         || code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
-                                    dispatchControlAction(ACT_PLAY_PAUSE);
+                                    dispatchControlAction(ACT_BT_TAP);
                                     return true;
                                 } else if (code == KeyEvent.KEYCODE_MEDIA_NEXT) {
                                     dispatchControlAction(ACT_NEXT);
@@ -124,12 +125,12 @@ public class AudioKeepAliveService extends Service {
 
                     @Override
                     public void onPlay() {
-                        dispatchControlAction(ACT_PLAY_PAUSE);
+                        dispatchControlAction(ACT_BT_TAP);
                     }
 
                     @Override
                     public void onPause() {
-                        dispatchControlAction(ACT_PLAY_PAUSE);
+                        dispatchControlAction(ACT_BT_TAP);
                     }
 
                     @Override

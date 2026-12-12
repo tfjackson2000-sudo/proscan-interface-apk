@@ -761,6 +761,22 @@ public class MainActivity extends Activity implements SensorEventListener {
     private volatile long lastAudioRecoveryMs = 0L;
     private volatile boolean transcriberOnline = false;
     private volatile long lastConnHealthCheckMs = 0L;
+    private int btTapCount = 0;
+    private long lastBtTapEventMs = 0L;
+    private final Runnable btTapFlushRunnable = new Runnable() {
+        @Override
+        public void run() {
+            int count = btTapCount;
+            btTapCount = 0;
+            if (count == 1) {
+                executeMappedMediaAction(prefs.getString("bt_tap_1", "radio_play_pause"));
+            } else if (count == 2) {
+                executeMappedMediaAction(prefs.getString("bt_tap_2", "toggle_scanner_audio"));
+            } else if (count >= 3) {
+                executeMappedMediaAction(prefs.getString("bt_tap_3", "reconnect_audio"));
+            }
+        }
+    };
     private SensorManager sensorManager;
     private Sensor tiltSensor;
     private float smoothTiltX = 0f;
@@ -1598,19 +1614,27 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void handleMediaControlAction(final String action) {
         if (action == null) return;
         mainHandler.post(() -> {
-            if (AudioKeepAliveService.ACT_TOGGLE_DUCK.equals(action)) {
+            if (AudioKeepAliveService.ACT_BT_TAP.equals(action)) {
+                long now = System.currentTimeMillis();
+                if (now - lastBtTapEventMs < 180L) return;
+                lastBtTapEventMs = now;
+                btTapCount++;
+                mainHandler.removeCallbacks(btTapFlushRunnable);
+                if (btTapCount >= 3) {
+                    btTapFlushRunnable.run();
+                } else {
+                    mainHandler.postDelayed(btTapFlushRunnable, 1250L);
+                }
+            } else if (AudioKeepAliveService.ACT_TOGGLE_DUCK.equals(action)) {
                 executeMappedMediaAction("toggle_duck");
             } else if (AudioKeepAliveService.ACT_RECONNECT.equals(action)) {
                 executeMappedMediaAction("reconnect_audio");
             } else if (AudioKeepAliveService.ACT_PLAY_PAUSE.equals(action)) {
-                String mapped = prefs.getString("bt_action_play_pause", "radio_play_pause");
-                executeMappedMediaAction(mapped);
+                executeMappedMediaAction(prefs.getString("bt_tap_1", "radio_play_pause"));
             } else if (AudioKeepAliveService.ACT_NEXT.equals(action)) {
-                String mapped = prefs.getString("bt_action_next", "next_station");
-                executeMappedMediaAction(mapped);
+                executeMappedMediaAction(prefs.getString("bt_action_next", "next_station"));
             } else if (AudioKeepAliveService.ACT_PREV.equals(action)) {
-                String mapped = prefs.getString("bt_action_prev", "prev_station");
-                executeMappedMediaAction(mapped);
+                executeMappedMediaAction(prefs.getString("bt_action_prev", "prev_station"));
             }
         });
     }
@@ -1682,6 +1706,22 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
                 break;
             }
+            case "toggle_scanner_audio": {
+                final boolean nextScanner = !scannerAudioConnected;
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "try{" +
+                            "var nxt=!(typeof isConnected!=='undefined'&&isConnected);" +
+                            "if(window.__setScannerAudioState)window.__setScannerAudioState(nxt);" +
+                            "if(typeof showDisplayHud==='function')showDisplayHud('SCANNER AUDIO: '+(nxt?'ON':'OFF'),1400);" +
+                            "}catch(e){}",
+                            null
+                    );
+                }
+                mainHandler.postDelayed(this::syncMediaNotificationNow, 250L);
+                Toast.makeText(this, nextScanner ? "Scanner Audio: ON" : "Scanner Audio: OFF", Toast.LENGTH_SHORT).show();
+                break;
+            }
             case "next_station":
                 cycleSavedRadioStation(1);
                 break;
@@ -1728,23 +1768,25 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void showBluetoothButtonConfigDialog() {
         final String[] actionIds = new String[]{
                 "radio_play_pause",
+                "toggle_scanner_audio",
+                "reconnect_audio",
                 "next_station",
                 "prev_station",
                 "toggle_duck",
                 "scanner_hold",
                 "scanner_lo",
-                "scanner_scan",
-                "reconnect_audio"
+                "scanner_scan"
         };
         final String[] actionLabels = new String[]{
-                "Radio Play / Pause",
+                "Toggle Radio ON / OFF",
+                "Toggle Scanner Audio ON / OFF",
+                "Reconnect / Kick Audio",
                 "Next Radio Station",
                 "Previous Radio Station",
                 "Toggle Radio Auto-Duck (ON/OFF)",
                 "Scanner: Hold / Resume",
                 "Scanner: Lock Out (L/O)",
-                "Scanner: Scan",
-                "Reconnect / Kick Audio"
+                "Scanner: Scan"
         };
 
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
@@ -1755,32 +1797,46 @@ public class MainActivity extends Activity implements SensorEventListener {
         sv.addView(layout);
 
         TextView hint = new TextView(this);
-        hint.setText("Map Bluetooth earbud gestures & lock-screen buttons.\n\nHuawei FreeBuds SE 2 tip: Open Huawei AI Life -> Gestures and assign Left/Right Double-Tap & Triple-Tap to Play/Pause, Next track, and Previous track.\n");
+        hint.setText("Huawei FreeBuds SE 2 (no Huawei app needed!):\nUse your default earbud Double-Tap 1x, 2x, or 3x in a row (within ~1.2s between double-taps).\n");
         hint.setTextSize(12f);
         layout.addView(hint);
 
         ArrayAdapter<String> adp = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, actionLabels);
 
-        TextView l1 = new TextView(this); l1.setText("Play / Pause Gesture (Lock-screen Play/Pause):");
+        TextView l1 = new TextView(this); l1.setText("1x Double-Tap (Play/Pause):");
         layout.addView(l1);
-        final Spinner spPlay = new Spinner(this); spPlay.setAdapter(adp);
-        layout.addView(spPlay);
+        final Spinner spTap1 = new Spinner(this); spTap1.setAdapter(adp);
+        layout.addView(spTap1);
 
-        TextView l2 = new TextView(this); l2.setText("\nNext Track Gesture (Lock-screen Next):");
+        TextView l2 = new TextView(this); l2.setText("\n2x Double-Taps (back-to-back):");
         layout.addView(l2);
+        final Spinner spTap2 = new Spinner(this); spTap2.setAdapter(adp);
+        layout.addView(spTap2);
+
+        TextView l3 = new TextView(this); l3.setText("\n3x Double-Taps (back-to-back):");
+        layout.addView(l3);
+        final Spinner spTap3 = new Spinner(this); spTap3.setAdapter(adp);
+        layout.addView(spTap3);
+
+        TextView l4 = new TextView(this); l4.setText("\nLock-Screen Next Button:");
+        layout.addView(l4);
         final Spinner spNext = new Spinner(this); spNext.setAdapter(adp);
         layout.addView(spNext);
 
-        TextView l3 = new TextView(this); l3.setText("\nPrevious Track Gesture (Lock-screen Prev):");
-        layout.addView(l3);
+        TextView l5 = new TextView(this); l5.setText("\nLock-Screen Previous Button:");
+        layout.addView(l5);
         final Spinner spPrev = new Spinner(this); spPrev.setAdapter(adp);
         layout.addView(spPrev);
 
-        String curPlay = prefs.getString("bt_action_play_pause", "radio_play_pause");
+        String cur1 = prefs.getString("bt_tap_1", "radio_play_pause");
+        String cur2 = prefs.getString("bt_tap_2", "toggle_scanner_audio");
+        String cur3 = prefs.getString("bt_tap_3", "reconnect_audio");
         String curNext = prefs.getString("bt_action_next", "next_station");
         String curPrev = prefs.getString("bt_action_prev", "prev_station");
         for (int i = 0; i < actionIds.length; i++) {
-            if (actionIds[i].equals(curPlay)) spPlay.setSelection(i);
+            if (actionIds[i].equals(cur1)) spTap1.setSelection(i);
+            if (actionIds[i].equals(cur2)) spTap2.setSelection(i);
+            if (actionIds[i].equals(cur3)) spTap3.setSelection(i);
             if (actionIds[i].equals(curNext)) spNext.setSelection(i);
             if (actionIds[i].equals(curPrev)) spPrev.setSelection(i);
         }
@@ -1790,7 +1846,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                 .setView(sv)
                 .setPositiveButton("Save", (d, w) -> {
                     prefs.edit()
-                            .putString("bt_action_play_pause", actionIds[Math.max(0, spPlay.getSelectedItemPosition())])
+                            .putString("bt_tap_1", actionIds[Math.max(0, spTap1.getSelectedItemPosition())])
+                            .putString("bt_tap_2", actionIds[Math.max(0, spTap2.getSelectedItemPosition())])
+                            .putString("bt_tap_3", actionIds[Math.max(0, spTap3.getSelectedItemPosition())])
                             .putString("bt_action_next", actionIds[Math.max(0, spNext.getSelectedItemPosition())])
                             .putString("bt_action_prev", actionIds[Math.max(0, spPrev.getSelectedItemPosition())])
                             .apply();
@@ -1936,7 +1994,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             int radDeckPref = prefs.getInt("radio_deck_idx", arcDeckPref);
             root.put("archive_deck_idx", arcDeckPref);
             root.put("radio_deck_idx", radDeckPref);
-            root.put("bt_action_play_pause", prefs.getString("bt_action_play_pause", "radio_play_pause"));
+            root.put("bt_tap_1", prefs.getString("bt_tap_1", "radio_play_pause"));
+            root.put("bt_tap_2", prefs.getString("bt_tap_2", "toggle_scanner_audio"));
+            root.put("bt_tap_3", prefs.getString("bt_tap_3", "reconnect_audio"));
             root.put("bt_action_next", prefs.getString("bt_action_next", "next_station"));
             root.put("bt_action_prev", prefs.getString("bt_action_prev", "prev_station"));
 
@@ -2122,7 +2182,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             } else if (root.has("archive_deck_idx")) {
                 ed.putInt("radio_deck_idx", root.optInt("archive_deck_idx", 0));
             }
-            if (root.has("bt_action_play_pause")) ed.putString("bt_action_play_pause", root.optString("bt_action_play_pause", "radio_play_pause"));
+            if (root.has("bt_tap_1")) ed.putString("bt_tap_1", root.optString("bt_tap_1", "radio_play_pause"));
+            if (root.has("bt_tap_2")) ed.putString("bt_tap_2", root.optString("bt_tap_2", "toggle_scanner_audio"));
+            if (root.has("bt_tap_3")) ed.putString("bt_tap_3", root.optString("bt_tap_3", "reconnect_audio"));
             if (root.has("bt_action_next")) ed.putString("bt_action_next", root.optString("bt_action_next", "next_station"));
             if (root.has("bt_action_prev")) ed.putString("bt_action_prev", root.optString("bt_action_prev", "prev_station"));
             String restoredPresets = root.optString("saved_presets_json", "");
@@ -2660,6 +2722,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         AudioKeepAliveService.setMediaControlListener(null);
         mainHandler.removeCallbacks(periodicInjector);
         mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
+        mainHandler.removeCallbacks(btTapFlushRunnable);
         PriorityRadioEngine.stopStation();
         setBgServiceRunning(false);
         releaseScannerWakeAndWifiLocks();
@@ -4699,6 +4762,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         AudioKeepAliveService.setMediaControlListener(null);
         mainHandler.removeCallbacks(periodicInjector);
         mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
+        mainHandler.removeCallbacks(btTapFlushRunnable);
         try { if (sensorManager != null) sensorManager.unregisterListener(this); } catch (Exception ignored) {}
         try { unregisterReceiver(noisyAudioReceiver); } catch (Exception ignored) {}
         try {
