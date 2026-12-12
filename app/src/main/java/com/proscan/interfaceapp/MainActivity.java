@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.hardware.Sensor;
@@ -50,9 +51,12 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -78,6 +82,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 public class MainActivity extends Activity implements SensorEventListener {
@@ -546,9 +552,35 @@ public class MainActivity extends Activity implements SensorEventListener {
                     sMainWebViewRef.evaluateJavascript(js, null);
                     handler.removeCallbacks(duckWatchdogRunnable);
                     handler.postDelayed(duckWatchdogRunnable, 500);
+                    syncLockScreenMetadata(cachedAppContext, cachedPrefs, true, null);
                 }
                 if (onStarted != null) onStarted.run();
             });
+        }
+
+        public static void syncLockScreenMetadata(Context ctx, SharedPreferences prefs, boolean scannerOn, String netLabel) {
+            if (ctx != null) cachedAppContext = ctx.getApplicationContext();
+            if (prefs != null) cachedPrefs = prefs;
+            Context c = cachedAppContext;
+            if (c == null) return;
+            boolean radioOn = isRadioPlaying() || userRequestedPlay;
+            boolean duckOn = isAutoDuckEnabled(cachedPrefs);
+            if (!radioOn && !scannerOn) return;
+            String title;
+            if (radioOn && activeStationName != null && !activeStationName.trim().isEmpty()) {
+                title = activeStationName.trim();
+            } else if (scannerOn) {
+                title = "ProScan Live Scanner";
+            } else {
+                title = "ProScan Interface";
+            }
+            StringBuilder sub = new StringBuilder();
+            if (radioOn && scannerOn) sub.append("Radio + Scanner");
+            else if (radioOn) sub.append("Broadcast Radio");
+            else sub.append("Scanner Audio");
+            sub.append(duckOn ? " • Duck ON" : " • Duck OFF");
+            if (netLabel != null && !netLabel.isEmpty()) sub.append(" • ").append(netLabel);
+            AudioKeepAliveService.updateNotificationState(c, title, sub.toString(), isRadioPlaying() || scannerOn, duckOn);
         }
 
         public static void startStation(final Context context, final SharedPreferences prefs, final String streamUrl, final String stationName, final Runnable onStarted, final Runnable onError) {
@@ -557,8 +589,15 @@ public class MainActivity extends Activity implements SensorEventListener {
             stopStationInternalOnly();
             activeStationUrl = streamUrl != null ? streamUrl.trim() : "";
             activeStationName = stationName != null ? stationName : "RADIO";
+            if (cachedPrefs != null && !activeStationUrl.isEmpty()) {
+                cachedPrefs.edit()
+                        .putString("last_radio_url", activeStationUrl)
+                        .putString("last_radio_name", activeStationName)
+                        .apply();
+            }
             userRequestedPlay = true;
             lastReconnectAttemptMs = System.currentTimeMillis();
+            syncLockScreenMetadata(cachedAppContext, cachedPrefs, true, null);
             final String lowerUrl = activeStationUrl.toLowerCase(Locale.ROOT);
             if (lowerUrl.contains("talksport") || lowerUrl.contains("audioxi") || lowerUrl.contains("sharp-stream")) {
                 startPersistentMainWebFallback(activeStationUrl, onStarted, onError);
@@ -592,6 +631,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                                 mp.start();
                                 handler.removeCallbacks(duckWatchdogRunnable);
                                 handler.postDelayed(duckWatchdogRunnable, 500);
+                                syncLockScreenMetadata(cachedAppContext, cachedPrefs, true, null);
                             }
                             if (onStarted != null) onStarted.run();
                         });
@@ -719,6 +759,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     private ConnectivityManager.NetworkCallback networkCallback = null;
     private volatile boolean pendingAutoResumeScannerAudio = false;
     private volatile long lastAudioRecoveryMs = 0L;
+    private volatile boolean transcriberOnline = false;
+    private volatile long lastConnHealthCheckMs = 0L;
     private SensorManager sensorManager;
     private Sensor tiltSensor;
     private float smoothTiltX = 0f;
@@ -1367,6 +1409,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         try {
+            AudioKeepAliveService.setMediaControlListener(this::handleMediaControlAction);
+        } catch (Exception ignored) {}
+
+        try {
             IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
             f.addAction(Intent.ACTION_HEADSET_PLUG);
             registerReceiver(noisyAudioReceiver, f);
@@ -1454,6 +1500,403 @@ public class MainActivity extends Activity implements SensorEventListener {
         return "";
     }
 
+    private String getConnectionModeLabel() {
+        String base = activeServerUrl;
+        if ((base == null || base.isEmpty()) && webView != null) {
+            try { base = webView.getUrl(); } catch (Exception ignored) {}
+        }
+        if (base == null || base.isEmpty()) return "OFFLINE";
+        return base.contains("100.") ? "TAILSCALE" : "LOCAL";
+    }
+
+    private void syncMediaNotificationNow() {
+        if (scannerAudioConnected || PriorityRadioEngine.isRadioPlaying() || bgAudioModeEnabled) {
+            PriorityRadioEngine.syncLockScreenMetadata(MainActivity.this, prefs, scannerAudioConnected, getConnectionModeLabel());
+        }
+    }
+
+    private void checkConnectionHealthAsync(final boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && (now - lastConnHealthCheckMs < 18000L)) return;
+        lastConnHealthCheckMs = now;
+        String base = activeServerUrl;
+        if ((base == null || base.isEmpty()) && webView != null) {
+            try { base = webView.getUrl(); } catch (Exception ignored) {}
+        }
+        final String cleanBase = (base != null) ? base.replaceAll("/+$", "") : "";
+        final String mode = getConnectionModeLabel();
+        if (cleanBase.isEmpty()) {
+            transcriberOnline = false;
+            pushConnectionHudToWebView(mode, false);
+            return;
+        }
+        executor.execute(() -> {
+            boolean aiOk = false;
+            HttpURLConnection c = null;
+            try {
+                URL u = new URL(cleanBase);
+                String host = u.getHost();
+                if (host != null && !host.isEmpty()) {
+                    URL pingUrl = new URL("http://" + host + ":5055/api/known-freqs");
+                    c = (HttpURLConnection) pingUrl.openConnection();
+                    c.setConnectTimeout(1800);
+                    c.setReadTimeout(2000);
+                    c.setUseCaches(false);
+                    c.setRequestMethod("GET");
+                    int code = c.getResponseCode();
+                    aiOk = (code >= 200 && code < 400);
+                }
+            } catch (Exception ignored) {
+                aiOk = false;
+            } finally {
+                if (c != null) {
+                    try { c.disconnect(); } catch (Exception ignored) {}
+                }
+            }
+            transcriberOnline = aiOk;
+            final boolean finalAiOk = aiOk;
+            mainHandler.post(() -> {
+                pushConnectionHudToWebView(mode, finalAiOk);
+                syncMediaNotificationNow();
+            });
+        });
+    }
+
+    private void pushConnectionHudToWebView(final String mode, final boolean aiOk) {
+        if (webView == null) return;
+        final String qMode = JSONObject.quote(mode != null ? mode : "LOCAL");
+        webView.evaluateJavascript(
+                "try{if(window.__updateScannerConnHud)window.__updateScannerConnHud(" + qMode + "," + aiOk + ");}catch(e){}",
+                null
+        );
+    }
+
+    private void manualReconnectAudio() {
+        mainHandler.post(() -> {
+            setBgServiceRunning(scannerAudioConnected || PriorityRadioEngine.isUserRequestedPlay() || bgAudioModeEnabled);
+            if (PriorityRadioEngine.isUserRequestedPlay()) {
+                PriorityRadioEngine.recoverAfterInterruption(MainActivity.this, prefs);
+            }
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "try{" +
+                        "if(typeof isConnected!=='undefined' && isConnected){" +
+                        "  if(window.__reconnectScannerAudioStream)window.__reconnectScannerAudioStream('manual_kick');" +
+                        "  else if(window.__recoverScannerAudioPipeline)window.__recoverScannerAudioPipeline('manual_kick');" +
+                        "} else if(window.__bounceAudioContextOutput){window.__bounceAudioContextOutput();}" +
+                        "if(typeof showDisplayHud==='function')showDisplayHud('AUDIO RECONNECTED',1500);" +
+                        "}catch(e){}",
+                        null
+                );
+            }
+            checkConnectionHealthAsync(true);
+            syncMediaNotificationNow();
+            Toast.makeText(MainActivity.this, "Audio Reconnected", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void handleMediaControlAction(final String action) {
+        if (action == null) return;
+        mainHandler.post(() -> {
+            if (AudioKeepAliveService.ACT_TOGGLE_DUCK.equals(action)) {
+                executeMappedMediaAction("toggle_duck");
+            } else if (AudioKeepAliveService.ACT_RECONNECT.equals(action)) {
+                executeMappedMediaAction("reconnect_audio");
+            } else if (AudioKeepAliveService.ACT_PLAY_PAUSE.equals(action)) {
+                String mapped = prefs.getString("bt_action_play_pause", "radio_play_pause");
+                executeMappedMediaAction(mapped);
+            } else if (AudioKeepAliveService.ACT_NEXT.equals(action)) {
+                String mapped = prefs.getString("bt_action_next", "next_station");
+                executeMappedMediaAction(mapped);
+            } else if (AudioKeepAliveService.ACT_PREV.equals(action)) {
+                String mapped = prefs.getString("bt_action_prev", "prev_station");
+                executeMappedMediaAction(mapped);
+            }
+        });
+    }
+
+    private void cycleSavedRadioStation(int delta) {
+        try {
+            String raw = prefs.getString("radio_stations_json", "[]");
+            if (raw == null || !raw.trim().startsWith("[")) {
+                Toast.makeText(this, "No radio stations saved yet", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            JSONArray arr = new JSONArray(raw);
+            if (arr.length() == 0) {
+                Toast.makeText(this, "No radio stations saved yet", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String curUrl = PriorityRadioEngine.getActiveStationUrl();
+            if (curUrl == null || curUrl.isEmpty()) {
+                curUrl = prefs.getString("last_radio_url", "");
+            }
+            int curIdx = -1;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject s = arr.optJSONObject(i);
+                if (s != null && curUrl.equalsIgnoreCase(s.optString("url", ""))) {
+                    curIdx = i;
+                    break;
+                }
+            }
+            int nextIdx = curIdx < 0
+                    ? 0
+                    : ((curIdx + delta) % arr.length() + arr.length()) % arr.length();
+            JSONObject target = arr.optJSONObject(nextIdx);
+            if (target == null) return;
+            String url = target.optString("url", "").trim();
+            String name = target.optString("name", "RADIO").trim();
+            if (url.isEmpty()) return;
+            setBgServiceRunning(true);
+            PriorityRadioEngine.startStation(MainActivity.this, prefs, url, name,
+                    () -> mainHandler.post(this::syncMediaNotificationNow), null);
+            PriorityRadioEngine.notifyStationChanged(url, name, true, "media_skip");
+            syncMediaNotificationNow();
+            Toast.makeText(this, "Radio: " + name, Toast.LENGTH_SHORT).show();
+        } catch (Exception ignored) {}
+    }
+
+    private void executeMappedMediaAction(final String mapped) {
+        if (mapped == null) return;
+        switch (mapped) {
+            case "radio_play_pause": {
+                String curUrl = PriorityRadioEngine.getActiveStationUrl();
+                if (curUrl != null && !curUrl.isEmpty()) {
+                    PriorityRadioEngine.togglePause(prefs);
+                    boolean playingNow = PriorityRadioEngine.isRadioPlaying();
+                    PriorityRadioEngine.notifyStationChanged(curUrl, PriorityRadioEngine.getActiveStationName(), playingNow, "media_toggle");
+                    syncMediaNotificationNow();
+                } else {
+                    String lastUrl = prefs.getString("last_radio_url", "").trim();
+                    String lastName = prefs.getString("last_radio_name", "RADIO").trim();
+                    if (!lastUrl.isEmpty()) {
+                        setBgServiceRunning(true);
+                        PriorityRadioEngine.startStation(MainActivity.this, prefs, lastUrl, lastName,
+                                () -> mainHandler.post(this::syncMediaNotificationNow), null);
+                        PriorityRadioEngine.notifyStationChanged(lastUrl, lastName, true, "media_play");
+                        syncMediaNotificationNow();
+                        Toast.makeText(this, "Radio: " + lastName, Toast.LENGTH_SHORT).show();
+                    } else {
+                        cycleSavedRadioStation(0);
+                    }
+                }
+                break;
+            }
+            case "next_station":
+                cycleSavedRadioStation(1);
+                break;
+            case "prev_station":
+                cycleSavedRadioStation(-1);
+                break;
+            case "toggle_duck": {
+                boolean next = PriorityRadioEngine.toggleAutoDuck(prefs);
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "try{window.__simpleAutoDuckOn=" + next + ";" +
+                            "var b=document.getElementById('btn-audio-toggle');if(b)b.innerHTML='<span class=\"inline-led\" id=\"audio-inline-led\"></span> AUDIO'+(" + next + "?' • DUCK':'');" +
+                            "if(typeof showDisplayHud==='function')showDisplayHud('RADIO AUTO-DUCK: '+(" + next + "?'ON':'OFF'),1500);}catch(e){}",
+                            null
+                    );
+                }
+                syncMediaNotificationNow();
+                Toast.makeText(this, next ? "Radio Auto-Duck: ON" : "Radio Auto-Duck: OFF", Toast.LENGTH_SHORT).show();
+                break;
+            }
+            case "scanner_hold":
+                if (webView != null) {
+                    webView.evaluateJavascript("try{if(typeof triggerScannerElement==='function')triggerScannerElement('LowerButton');if(typeof showDisplayHud==='function')showDisplayHud('BT: HOLD / RESUME',1200);}catch(e){}", null);
+                }
+                break;
+            case "scanner_lo":
+                if (webView != null) {
+                    webView.evaluateJavascript("try{if(typeof triggerScannerElement==='function')triggerScannerElement('ScannerButton5');if(typeof showDisplayHud==='function')showDisplayHud('BT: LOCK OUT (L/O)',1200);}catch(e){}", null);
+                }
+                break;
+            case "scanner_scan":
+                if (webView != null) {
+                    webView.evaluateJavascript("try{if(typeof triggerScannerElement==='function')triggerScannerElement('UpperButton');if(typeof showDisplayHud==='function')showDisplayHud('BT: SCAN',1200);}catch(e){}", null);
+                }
+                break;
+            case "reconnect_audio":
+                manualReconnectAudio();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void showBluetoothButtonConfigDialog() {
+        final String[] actionIds = new String[]{
+                "radio_play_pause",
+                "next_station",
+                "prev_station",
+                "toggle_duck",
+                "scanner_hold",
+                "scanner_lo",
+                "scanner_scan",
+                "reconnect_audio"
+        };
+        final String[] actionLabels = new String[]{
+                "Radio Play / Pause",
+                "Next Radio Station",
+                "Previous Radio Station",
+                "Toggle Radio Auto-Duck (ON/OFF)",
+                "Scanner: Hold / Resume",
+                "Scanner: Lock Out (L/O)",
+                "Scanner: Scan",
+                "Reconnect / Kick Audio"
+        };
+
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        ScrollView sv = new ScrollView(this);
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(pad, pad, pad, pad);
+        sv.addView(layout);
+
+        TextView hint = new TextView(this);
+        hint.setText("Map Bluetooth earbud gestures & lock-screen buttons.\n\nHuawei FreeBuds SE 2 tip: Open Huawei AI Life -> Gestures and assign Left/Right Double-Tap & Triple-Tap to Play/Pause, Next track, and Previous track.\n");
+        hint.setTextSize(12f);
+        layout.addView(hint);
+
+        ArrayAdapter<String> adp = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, actionLabels);
+
+        TextView l1 = new TextView(this); l1.setText("Play / Pause Gesture (Lock-screen Play/Pause):");
+        layout.addView(l1);
+        final Spinner spPlay = new Spinner(this); spPlay.setAdapter(adp);
+        layout.addView(spPlay);
+
+        TextView l2 = new TextView(this); l2.setText("\nNext Track Gesture (Lock-screen Next):");
+        layout.addView(l2);
+        final Spinner spNext = new Spinner(this); spNext.setAdapter(adp);
+        layout.addView(spNext);
+
+        TextView l3 = new TextView(this); l3.setText("\nPrevious Track Gesture (Lock-screen Prev):");
+        layout.addView(l3);
+        final Spinner spPrev = new Spinner(this); spPrev.setAdapter(adp);
+        layout.addView(spPrev);
+
+        String curPlay = prefs.getString("bt_action_play_pause", "radio_play_pause");
+        String curNext = prefs.getString("bt_action_next", "next_station");
+        String curPrev = prefs.getString("bt_action_prev", "prev_station");
+        for (int i = 0; i < actionIds.length; i++) {
+            if (actionIds[i].equals(curPlay)) spPlay.setSelection(i);
+            if (actionIds[i].equals(curNext)) spNext.setSelection(i);
+            if (actionIds[i].equals(curPrev)) spPrev.setSelection(i);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Bluetooth Earbuds & Lock Screen")
+                .setView(sv)
+                .setPositiveButton("Save", (d, w) -> {
+                    prefs.edit()
+                            .putString("bt_action_play_pause", actionIds[Math.max(0, spPlay.getSelectedItemPosition())])
+                            .putString("bt_action_next", actionIds[Math.max(0, spNext.getSelectedItemPosition())])
+                            .putString("bt_action_prev", actionIds[Math.max(0, spPrev.getSelectedItemPosition())])
+                            .apply();
+                    Toast.makeText(MainActivity.this, "Earbud & Lock-Screen controls saved!", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void checkForApkUpdate() {
+        Toast.makeText(this, "Checking GitHub Releases...", Toast.LENGTH_SHORT).show();
+        executor.execute(() -> {
+            String installedVer = "1.0.0";
+            int installedBuild = 0;
+            try {
+                PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (pi != null && pi.versionName != null) {
+                    installedVer = pi.versionName;
+                    Matcher im = Pattern.compile("(\\d+)\\s*$").matcher(installedVer);
+                    if (im.find()) installedBuild = Integer.parseInt(im.group(1));
+                }
+            } catch (Exception ignored) {}
+
+            HttpURLConnection conn = null;
+            try {
+                URL apiUrl = new URL("https://api.github.com/repos/tfjackson2000-sudo/proscan-interface-apk/releases/tags/latest-apk");
+                conn = (HttpURLConnection) apiUrl.openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(7000);
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "ProScan-Interface-APK");
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    final int fCode = code;
+                    mainHandler.post(() -> Toast.makeText(MainActivity.this, "Update check failed (HTTP " + fCode + ")", Toast.LENGTH_LONG).show());
+                    return;
+                }
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+
+                JSONObject rel = new JSONObject(sb.toString());
+                String body = rel.optString("body", "");
+                String remoteVer = "Latest";
+                int remoteBuild = -1;
+                Matcher rm = Pattern.compile("Version\\s+([0-9]+\\.[0-9]+\\.([0-9]+))").matcher(body);
+                if (rm.find()) {
+                    remoteVer = rm.group(1);
+                    remoteBuild = Integer.parseInt(rm.group(2));
+                }
+                String downloadUrl = "https://github.com/tfjackson2000-sudo/proscan-interface-apk/releases/download/latest-apk/ProScan-Interface.apk";
+                JSONArray assets = rel.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a != null && a.optString("name", "").toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                            String dl = a.optString("browser_download_url", "");
+                            if (!dl.isEmpty()) {
+                                downloadUrl = dl;
+                                break;
+                            }
+                        }
+                    }
+                }
+                final String fInstalled = installedVer;
+                final String fRemote = remoteVer;
+                final boolean hasNewer = (remoteBuild > 0 && remoteBuild > installedBuild);
+                final String fUrl = downloadUrl;
+                mainHandler.post(() -> {
+                    AlertDialog.Builder dlg = new AlertDialog.Builder(MainActivity.this);
+                    if (hasNewer) {
+                        dlg.setTitle("Update Available: v" + fRemote)
+                                .setMessage("A newer ProScan APK is ready.\n\nInstalled: v" + fInstalled + "\nLatest on GitHub: v" + fRemote + "\n\nTap Download APK to install the update.")
+                                .setPositiveButton("Download APK", (d, w) -> {
+                                    try {
+                                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl)));
+                                    } catch (Exception e) {
+                                        Toast.makeText(MainActivity.this, "Could not open download link", Toast.LENGTH_SHORT).show();
+                                    }
+                                })
+                                .setNegativeButton("Later", null);
+                    } else {
+                        dlg.setTitle("Up to Date (v" + fInstalled + ")")
+                                .setMessage("You already have the latest release.\n\nInstalled: v" + fInstalled + "\nGitHub Release: v" + fRemote)
+                                .setPositiveButton("OK", null)
+                                .setNeutralButton("Re-download APK", (d, w) -> {
+                                    try {
+                                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl)));
+                                    } catch (Exception ignored) {}
+                                });
+                    }
+                    dlg.show();
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> Toast.makeText(MainActivity.this, "Update check error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            } finally {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
     private void setBgServiceRunning(boolean enable) {
         bgAudioModeEnabled = enable;
         Intent svc = new Intent(this, AudioKeepAliveService.class);
@@ -1462,6 +1905,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 acquireScannerWakeAndWifiLocks();
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
                 else startService(svc);
+                mainHandler.postDelayed(this::syncMediaNotificationNow, 250L);
             } else {
                 releaseScannerWakeAndWifiLocks();
                 stopService(svc);
@@ -1489,6 +1933,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             int radDeckPref = prefs.getInt("radio_deck_idx", arcDeckPref);
             root.put("archive_deck_idx", arcDeckPref);
             root.put("radio_deck_idx", radDeckPref);
+            root.put("bt_action_play_pause", prefs.getString("bt_action_play_pause", "radio_play_pause"));
+            root.put("bt_action_next", prefs.getString("bt_action_next", "next_station"));
+            root.put("bt_action_prev", prefs.getString("bt_action_prev", "prev_station"));
 
             JSONObject ws = (webStorageJson != null && !webStorageJson.trim().isEmpty())
                     ? new JSONObject(webStorageJson) : new JSONObject();
@@ -1672,6 +2119,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             } else if (root.has("archive_deck_idx")) {
                 ed.putInt("radio_deck_idx", root.optInt("archive_deck_idx", 0));
             }
+            if (root.has("bt_action_play_pause")) ed.putString("bt_action_play_pause", root.optString("bt_action_play_pause", "radio_play_pause"));
+            if (root.has("bt_action_next")) ed.putString("bt_action_next", root.optString("bt_action_next", "next_station"));
+            if (root.has("bt_action_prev")) ed.putString("bt_action_prev", root.optString("bt_action_prev", "prev_station"));
             String restoredPresets = root.optString("saved_presets_json", "");
             if ((restoredPresets.isEmpty() || "{}".equals(restoredPresets.trim())) && webStorage != null) {
                 restoredPresets = webStorage.optString("proscan_theme_presets_v1", "");
@@ -1751,6 +2201,36 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
+        public String getConnectionMode() {
+            return getConnectionModeLabel();
+        }
+
+        @JavascriptInterface
+        public boolean isTranscriberOnline() {
+            return transcriberOnline;
+        }
+
+        @JavascriptInterface
+        public void requestConnectionHealthCheck() {
+            checkConnectionHealthAsync(false);
+        }
+
+        @JavascriptInterface
+        public void reconnectAudioNow() {
+            manualReconnectAudio();
+        }
+
+        @JavascriptInterface
+        public void openBluetoothControls() {
+            mainHandler.post(() -> showBluetoothButtonConfigDialog());
+        }
+
+        @JavascriptInterface
+        public void checkAppUpdate() {
+            mainHandler.post(() -> checkForApkUpdate());
+        }
+
+        @JavascriptInterface
         public void requestNativeLogPoll() {
             pollHistoryLogNatively();
         }
@@ -1813,9 +2293,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         @JavascriptInterface
         public boolean toggleSimpleAutoDuck() {
             final boolean nextState = PriorityRadioEngine.toggleAutoDuck(prefs);
-            mainHandler.post(() -> Toast.makeText(MainActivity.this,
-                    nextState ? "Radio Auto-Duck: ON (Mutes on Scanner Hit)" : "Radio Auto-Duck: OFF",
-                    Toast.LENGTH_SHORT).show());
+            mainHandler.post(() -> {
+                syncMediaNotificationNow();
+                Toast.makeText(MainActivity.this,
+                        nextState ? "Radio Auto-Duck: ON (Mutes on Scanner Hit)" : "Radio Auto-Duck: OFF",
+                        Toast.LENGTH_SHORT).show();
+            });
             return nextState;
         }
 
@@ -2171,6 +2654,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void closeAndExitApp() {
         scannerAudioConnected = false;
+        AudioKeepAliveService.setMediaControlListener(null);
         mainHandler.removeCallbacks(periodicInjector);
         mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
         PriorityRadioEngine.stopStation();
@@ -2291,6 +2775,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 super.onPageFinished(view, url);
                 injectEnhancements();
                 pollHistoryLogNatively();
+                checkConnectionHealthAsync(true);
                 if (pendingAutoResumeScannerAudio) {
                     pendingAutoResumeScannerAudio = false;
                     mainHandler.postDelayed(() -> {
@@ -2572,6 +3057,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        '#scanner-bat-hud *{font-family:inherit!important;font-size:inherit!important;font-weight:inherit!important;letter-spacing:inherit!important;line-height:inherit!important;}' +\n");
         js.append("        '#scanner-bat-txt{color:inherit!important;}' +\n");
         js.append("        '#scanner-bat-hud.disconnected{opacity:0!important;}' +\n");
+        js.append("        '#scanner-conn-hud{position:absolute!important;top:5px!important;left:50%!important;transform:translateX(-50%)!important;z-index:4!important;display:inline-flex!important;align-items:center!important;gap:4px!important;padding:1.5px 7px!important;border-radius:999px!important;background:rgba(0,0,0,0.22)!important;border:1px solid rgba(128,128,128,0.28)!important;font-family:\"JetBrains Mono\",monospace!important;font-size:8.5px!important;font-weight:800!important;letter-spacing:0.6px!important;color:var(--log-text)!important;opacity:0.86;pointer-events:auto!important;cursor:pointer!important;line-height:1.1!important;transition:opacity 0.25s ease,transform 0.1s ease!important;}' +\n");
+        js.append("        '#scanner-conn-hud:active{transform:translateX(-50%) scale(0.95)!important;}' +\n");
+        js.append("        '#scanner-conn-hud.disconnected{opacity:0!important;pointer-events:none!important;}' +\n");
+        js.append("        '#scanner-conn-dot{width:5.5px!important;height:5.5px!important;border-radius:50%!important;background:#22c55e;box-shadow:0 0 5px #22c55e;flex-shrink:0!important;}' +\n");
+        js.append("        'html.tv-off .scanner-display #scanner-conn-hud, .scanner-display.tv-shutting-down #scanner-conn-hud{opacity:0!important;visibility:hidden!important;}' +\n");
         js.append("        '.bat-icon-box{display:inline-block;width:13px;height:8px;border:1.4px solid currentColor;border-radius:2px;padding:1px;position:relative;vertical-align:middle;margin-right:4px;box-sizing:border-box;flex-shrink:0;}' +\n");
         js.append("        '.bat-icon-box::after{content:\"\";position:absolute;right:-3px;top:1px;width:1.5px;height:3px;background:currentColor;border-radius:0 1px 1px 0;}' +\n");
         js.append("        '.bat-icon-fill{display:block;height:100%;background:currentColor;width:80%;transition:width 0.3s ease;}';\n");
@@ -3128,12 +3618,53 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        } catch(e) {}\n");
         js.append("      };\n");
         js.append("      window.__updateScannerBatteryHud();\n");
+        js.append("      var connEl = document.getElementById('scanner-conn-hud');\n");
+        js.append("      if (!connEl) {\n");
+        js.append("        connEl = document.createElement('button');\n");
+        js.append("        connEl.id = 'scanner-conn-hud'; connEl.type = 'button';\n");
+        js.append("        connEl.title = 'Tap to reconnect audio';\n");
+        js.append("        connEl.innerHTML = '<span id=\"scanner-conn-dot\"></span><span id=\"scanner-conn-txt\">LOCAL</span>';\n");
+        js.append("        connEl.addEventListener('click', function(ev) {\n");
+        js.append("          ev.stopPropagation();\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("          if (typeof showDisplayHud === 'function') showDisplayHud('RECONNECTING AUDIO...', 1300);\n");
+        js.append("          if (window.AndroidApp && window.AndroidApp.reconnectAudioNow) window.AndroidApp.reconnectAudioNow();\n");
+        js.append("        });\n");
+        js.append("        dispBox.appendChild(connEl);\n");
+        js.append("      }\n");
+        js.append("      window.__updateScannerConnHud = function(mode, aiOk) {\n");
+        js.append("        try {\n");
+        js.append("          var cEl = document.getElementById('display-clock-hud');\n");
+        js.append("          var pill = document.getElementById('scanner-conn-hud');\n");
+        js.append("          if (!pill) return;\n");
+        js.append("          var isOff = cEl ? cEl.classList.contains('disconnected') : (typeof isDisplayOn !== 'undefined' && !isDisplayOn);\n");
+        js.append("          pill.classList.toggle('disconnected', Boolean(isOff));\n");
+        js.append("          var m = mode || (window.AndroidApp && window.AndroidApp.getConnectionMode ? window.AndroidApp.getConnectionMode() : 'LOCAL');\n");
+        js.append("          var ai = (typeof aiOk === 'boolean') ? aiOk : Boolean(window.AndroidApp && window.AndroidApp.isTranscriberOnline && window.AndroidApp.isTranscriberOnline());\n");
+        js.append("          var txt = document.getElementById('scanner-conn-txt');\n");
+        js.append("          var dot = document.getElementById('scanner-conn-dot');\n");
+        js.append("          if (txt) txt.innerText = m + (ai ? ' • AI' : ' • AI OFF');\n");
+        js.append("          if (dot) {\n");
+        js.append("            var col = !ai ? '#f59e0b' : (m === 'TAILSCALE' ? '#38bdf8' : '#22c55e');\n");
+        js.append("            dot.style.background = col;\n");
+        js.append("            dot.style.boxShadow = '0 0 5px ' + col;\n");
+        js.append("          }\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      window.__updateScannerConnHud();\n");
         js.append("      if (!window.__scannerBatTimerInstalled) {\n");
         js.append("        window.__scannerBatTimerInstalled = true;\n");
         js.append("        setInterval(window.__updateScannerBatteryHud, 10000);\n");
+        js.append("        setInterval(function() {\n");
+        js.append("          if (window.__updateScannerConnHud) window.__updateScannerConnHud();\n");
+        js.append("          if (window.AndroidApp && window.AndroidApp.requestConnectionHealthCheck) window.AndroidApp.requestConnectionHealthCheck();\n");
+        js.append("        }, 25000);\n");
         js.append("        var clkObsTarget = document.getElementById('display-clock-hud');\n");
         js.append("        if (clkObsTarget && typeof MutationObserver !== 'undefined') {\n");
-        js.append("          new MutationObserver(window.__updateScannerBatteryHud).observe(clkObsTarget, { attributes: true, attributeFilter: ['class'] });\n");
+        js.append("          new MutationObserver(function() {\n");
+        js.append("            window.__updateScannerBatteryHud();\n");
+        js.append("            if (window.__updateScannerConnHud) window.__updateScannerConnHud();\n");
+        js.append("          }).observe(clkObsTarget, { attributes: true, attributeFilter: ['class'] });\n");
         js.append("        }\n");
         js.append("      }\n");
         js.append("    }\n");
@@ -3933,6 +4464,9 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void showPresetsBackupMenu() {
         String[] options = new String[]{
+                "Bluetooth Earbuds & Lock-Screen Controls",
+                "Reconnect / Kick Audio Stream",
+                "Check for App Update (GitHub)",
                 "Save Backup to Downloads (proscan_presets_backup.json)",
                 "Load Backup File from Downloads",
                 "Bedroom Lights Alexa Routine Setup",
@@ -3940,21 +4474,27 @@ public class MainActivity extends Activity implements SensorEventListener {
                 "Open Google Drive Archive Player (Offline / Direct)"
         };
         new AlertDialog.Builder(this)
-                .setTitle("Presets, IPs & Direct Modes")
+                .setTitle("App Tools, Controls & Backups")
                 .setItems(options, (dialog, which) -> {
                     if (which == 0) {
+                        showBluetoothButtonConfigDialog();
+                    } else if (which == 1) {
+                        manualReconnectAudio();
+                    } else if (which == 2) {
+                        checkForApkUpdate();
+                    } else if (which == 3) {
                         saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), true);
                         if (webView != null) webView.evaluateJavascript("if(window.__exportAllProscanStorage)window.__exportAllProscanStorage(false);", null);
-                    } else if (which == 1) {
+                    } else if (which == 4) {
                         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                         intent.addCategory(Intent.CATEGORY_OPENABLE);
                         intent.setType("*/*");
                         startActivityForResult(intent, REQ_LOAD_JSON);
-                    } else if (which == 2) {
+                    } else if (which == 5) {
                         showAlexaLampSetupDialog();
-                    } else if (which == 3) {
+                    } else if (which == 6) {
                         openPlayerActivityMode("radio");
-                    } else if (which == 4) {
+                    } else if (which == 7) {
                         openPlayerActivityMode("archive");
                     }
                 })
@@ -4141,9 +4681,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                     (resumedMeter >= 0 ? "if(window.__applySigMeterStyle && window.__sigMeterStyle!==" + resumedMeter + "){window.__restoringLastLook=true;window.__applySigMeterStyle(" + resumedMeter + ",false);window.__restoringLastLook=false;}" : "") +
                     "var wb=document.getElementById('btn-wake-toggle');if(wb){isWakeLockActive=" + resumedWake + ";wb.classList.toggle('active'," + resumedWake + ");}" +
                     "if(window.__updateScannerBatteryHud)window.__updateScannerBatteryHud();" +
+                    "if(window.__updateScannerConnHud)window.__updateScannerConnHud();" +
                     "}catch(e){}",
                     null
             );
+            checkConnectionHealthAsync(false);
         }
     }
 
@@ -4157,6 +4699,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onDestroy() {
+        AudioKeepAliveService.setMediaControlListener(null);
         mainHandler.removeCallbacks(periodicInjector);
         mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
         try { if (sensorManager != null) sensorManager.unregisterListener(this); } catch (Exception ignored) {}

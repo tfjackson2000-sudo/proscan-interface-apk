@@ -3289,6 +3289,8 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                     if (playerWeb != null) {
                         playerWeb.evaluateJavascript("clearTimeout(window.__webRadioFallbackTimer);if(window.onNativePlayStarted)window.onNativePlayStarted();", null);
                     }
+                    String netLbl = (serverBaseUrl != null && serverBaseUrl.contains("100.")) ? "TAILSCALE" : "LOCAL";
+                    MainActivity.PriorityRadioEngine.syncLockScreenMetadata(PlayerActivity.this, prefs, true, netLbl);
                     mainHandler.post(progressTicker);
                 },
                 () -> {
