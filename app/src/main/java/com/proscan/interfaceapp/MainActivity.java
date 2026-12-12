@@ -3057,10 +3057,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        '#scanner-bat-hud *{font-family:inherit!important;font-size:inherit!important;font-weight:inherit!important;letter-spacing:inherit!important;line-height:inherit!important;}' +\n");
         js.append("        '#scanner-bat-txt{color:inherit!important;}' +\n");
         js.append("        '#scanner-bat-hud.disconnected{opacity:0!important;}' +\n");
-        js.append("        '#scanner-conn-hud{position:absolute!important;top:5px!important;left:50%!important;transform:translateX(-50%)!important;z-index:4!important;display:inline-flex!important;align-items:center!important;gap:4px!important;padding:1.5px 7px!important;border-radius:999px!important;background:rgba(0,0,0,0.22)!important;border:1px solid rgba(128,128,128,0.28)!important;font-family:\"JetBrains Mono\",monospace!important;font-size:8.5px!important;font-weight:800!important;letter-spacing:0.6px!important;color:var(--log-text)!important;opacity:0.86;pointer-events:auto!important;cursor:pointer!important;line-height:1.1!important;transition:opacity 0.25s ease,transform 0.1s ease!important;}' +\n");
-        js.append("        '#scanner-conn-hud:active{transform:translateX(-50%) scale(0.95)!important;}' +\n");
+        js.append("        '#scanner-conn-hud{position:absolute!important;top:6px!important;left:50%!important;transform:translateX(-50%)!important;z-index:4!important;display:inline-flex!important;align-items:center!important;padding:0 4px!important;margin:0!important;border:none!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;font-family:\"JetBrains Mono\",monospace!important;font-size:10px!important;font-weight:700!important;letter-spacing:0.8px!important;color:var(--log-text)!important;opacity:0.88;pointer-events:auto!important;cursor:pointer!important;line-height:1!important;transition:opacity 0.3s ease,color 0.3s ease!important;}' +\n");
+        js.append("        '#scanner-conn-hud:active{opacity:0.45!important;}' +\n");
         js.append("        '#scanner-conn-hud.disconnected{opacity:0!important;pointer-events:none!important;}' +\n");
-        js.append("        '#scanner-conn-dot{width:5.5px!important;height:5.5px!important;border-radius:50%!important;background:#22c55e;box-shadow:0 0 5px #22c55e;flex-shrink:0!important;}' +\n");
+        js.append("        '#scanner-conn-txt{color:inherit!important;font-family:inherit!important;font-size:inherit!important;font-weight:inherit!important;letter-spacing:inherit!important;line-height:inherit!important;}' +\n");
         js.append("        'html.tv-off .scanner-display #scanner-conn-hud, .scanner-display.tv-shutting-down #scanner-conn-hud{opacity:0!important;visibility:hidden!important;}' +\n");
         js.append("        '.bat-icon-box{display:inline-block;width:13px;height:8px;border:1.4px solid currentColor;border-radius:2px;padding:1px;position:relative;vertical-align:middle;margin-right:4px;box-sizing:border-box;flex-shrink:0;}' +\n");
         js.append("        '.bat-icon-box::after{content:\"\";position:absolute;right:-3px;top:1px;width:1.5px;height:3px;background:currentColor;border-radius:0 1px 1px 0;}' +\n");
@@ -3623,7 +3623,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        connEl = document.createElement('button');\n");
         js.append("        connEl.id = 'scanner-conn-hud'; connEl.type = 'button';\n");
         js.append("        connEl.title = 'Tap to reconnect audio';\n");
-        js.append("        connEl.innerHTML = '<span id=\"scanner-conn-dot\"></span><span id=\"scanner-conn-txt\">LOCAL</span>';\n");
+        js.append("        connEl.innerHTML = '<span id=\"scanner-conn-txt\">LOCAL</span>';\n");
         js.append("        connEl.addEventListener('click', function(ev) {\n");
         js.append("          ev.stopPropagation();\n");
         js.append("          if (navigator.vibrate) navigator.vibrate(20);\n");
@@ -3642,13 +3642,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          var m = mode || (window.AndroidApp && window.AndroidApp.getConnectionMode ? window.AndroidApp.getConnectionMode() : 'LOCAL');\n");
         js.append("          var ai = (typeof aiOk === 'boolean') ? aiOk : Boolean(window.AndroidApp && window.AndroidApp.isTranscriberOnline && window.AndroidApp.isTranscriberOnline());\n");
         js.append("          var txt = document.getElementById('scanner-conn-txt');\n");
-        js.append("          var dot = document.getElementById('scanner-conn-dot');\n");
-        js.append("          if (txt) txt.innerText = m + (ai ? ' • AI' : ' • AI OFF');\n");
-        js.append("          if (dot) {\n");
-        js.append("            var col = !ai ? '#f59e0b' : (m === 'TAILSCALE' ? '#38bdf8' : '#22c55e');\n");
-        js.append("            dot.style.background = col;\n");
-        js.append("            dot.style.boxShadow = '0 0 5px ' + col;\n");
-        js.append("          }\n");
+        js.append("          if (txt) txt.innerText = m + (ai ? ' • AI' : ' • NO AI');\n");
         js.append("        } catch(e) {}\n");
         js.append("      };\n");
         js.append("      window.__updateScannerConnHud();\n");
