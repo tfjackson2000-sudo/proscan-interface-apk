@@ -1330,7 +1330,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (webView != null) {
                 if ((injectorTickCount++ % 25) == 0) {
                     webView.evaluateJavascript(
-                            "(document.getElementById('btn-audio-toggle')&&document.getElementById('btn-audio-toggle').__vlcUnifiedHooked&&window.__bgTickSquelchAndLog)?'1':'0'",
+                            "(document.getElementById('btn-audio-toggle')&&document.getElementById('btn-audio-toggle').__vlcUnifiedHooked&&window.__bgTickSquelchAndLog&&window.__crossIpSynced)?'1':'0'",
                             val -> {
                                 if (!"\"1\"".equals(val)) {
                                     injectEnhancements();
@@ -1971,6 +1971,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
+        public void setLastSkinPref(final String fullSkinId) {
+            if (fullSkinId != null && !fullSkinId.trim().isEmpty()) {
+                prefs.edit().putString("last_skin_id", fullSkinId.trim()).apply();
+            }
+        }
+
+        @JavascriptInterface
         public void clearPendingBackupRestore() {
             prefs.edit().putBoolean("pending_backup_restore", false).apply();
         }
@@ -2317,6 +2324,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         int meterPref = prefs.getInt("sig_meter_style", -1);
         int litePref = prefs.contains("scanner_lite_on") ? (prefs.getBoolean("scanner_lite_on", false) ? 1 : 0) : -1;
         int dspPref = prefs.contains("scanner_dsp_on") ? (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0) : -1;
+        String safeNativeLastSkin = JSONObject.quote(prefs.getString("last_skin_id", ""));
 
         StringBuilder js = new StringBuilder();
         js.append("(function() {\n");
@@ -2371,7 +2379,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("              document.documentElement.setAttribute('data-fullscreen-skin', 'false');\n");
         js.append("              localStorage.setItem('proscan_fullscreen_skin_v1', 'false');\n");
         js.append("            }\n");
-        js.append("            localStorage.setItem('proscan_active_skin_id_v1', document.documentElement.getAttribute('data-skin') || '');\n");
+        js.append("            var activeClean = document.documentElement.getAttribute('data-skin') || '';\n");
+        js.append("            var fullPersistedId = activeClean ? (isFs ? ('fs-' + activeClean) : activeClean) : '';\n");
+        js.append("            localStorage.setItem('proscan_active_skin_id_v1', activeClean);\n");
+        js.append("            if (!window.__restoringLastLook && window.__crossIpSynced && fullPersistedId && window.AndroidApp && window.AndroidApp.setLastSkinPref) {\n");
+        js.append("              window.AndroidApp.setLastSkinPref(fullPersistedId);\n");
+        js.append("            }\n");
         js.append("            if (window.__scheduleSaveLastLook) window.__scheduleSaveLastLook();\n");
         js.append("          };\n");
         js.append("        }\n");
@@ -3154,10 +3167,10 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         js.append("    window.__saveLastLookTimer = null;\n");
         js.append("    window.__scheduleSaveLastLook = function() {\n");
-        js.append("      if (window.__restoringLastLook || typeof captureCurrentThemeSnapshot !== 'function') return;\n");
+        js.append("      if (!window.__crossIpSynced || window.__restoringLastLook || typeof captureCurrentThemeSnapshot !== 'function') return;\n");
         js.append("      clearTimeout(window.__saveLastLookTimer);\n");
         js.append("      window.__saveLastLookTimer = setTimeout(function() {\n");
-        js.append("        if (window.__restoringLastLook) return;\n");
+        js.append("        if (!window.__crossIpSynced || window.__restoringLastLook) return;\n");
         js.append("        try {\n");
         js.append("          var snap = captureCurrentThemeSnapshot();\n");
         js.append("          localStorage.setItem('proscan_last_look_v1', JSON.stringify(snap));\n");
@@ -3193,6 +3206,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("            if (typeof snap.voiceOn === 'boolean' && typeof window.__setVoiceReadoutState === 'function') window.__setVoiceReadoutState(snap.voiceOn, false, true);\n");
         js.append("          }\n");
         js.append("          window.__restoringLastLook = prevRestore;\n");
+        js.append("          if (!window.__restoringLastLook && window.__crossIpSynced && typeof skins !== 'undefined' && typeof currentSkinIndex === 'number' && skins[currentSkinIndex] && window.AndroidApp && window.AndroidApp.setLastSkinPref) {\n");
+        js.append("            window.AndroidApp.setLastSkinPref(skins[currentSkinIndex].id);\n");
+        js.append("          }\n");
         js.append("          if (window.__scheduleSaveLastLook) window.__scheduleSaveLastLook();\n");
         js.append("          return res;\n");
         js.append("        };\n");
@@ -3266,73 +3282,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      });\n");
         js.append("    }\n");
 
-        js.append("    if (!window.__crossIpSynced && typeof applySkin === 'function' && window.__fsAlternatingSkinsHooked && document.getElementById('btn-voice-toggle') && document.getElementById('btn-scanner-dsp')) {\n");
-        js.append("      window.__crossIpSynced = true;\n");
-        js.append("      window.__restoringLastLook = true;\n");
-        js.append("      try {\n");
-        js.append("        var forceBackupRestore = ").append(pendingRestorePref).append(";\n");
-        js.append("        var sharedRaw = ").append(safeShared).append(";\n");
-        js.append("        var sharedObj = (sharedRaw && sharedRaw.length > 2) ? JSON.parse(sharedRaw) : {};\n");
-        js.append("        var nativePresetsRaw = ").append(safeNativePresets).append(";\n");
-        js.append("        var nativePresetsTs = ").append(nativePresetsTs).append(";\n");
-        js.append("        var localPresets = localStorage.getItem('proscan_theme_presets_v1') || '';\n");
-        js.append("        var localPresetsTs = parseInt(localStorage.getItem('proscan_presets_ts_v1') || '0', 10) || 0;\n");
-        js.append("        var sharedPresetsRaw = (nativePresetsRaw && nativePresetsRaw.length > 2 && nativePresetsRaw !== '{}') ? nativePresetsRaw : (sharedObj['proscan_theme_presets_v1'] || '');\n");
-        js.append("        var sharedPresetsTs = Math.max(nativePresetsTs || 0, parseInt(sharedObj['proscan_presets_ts_v1'] || '0', 10) || 0);\n");
-        js.append("        var localTs = parseInt(localStorage.getItem('proscan_last_look_ts_v1') || '0', 10) || 0;\n");
-        js.append("        var sharedTs = parseInt(sharedObj['proscan_last_look_ts_v1'] || '0', 10) || 0;\n");
-        js.append("        if (forceBackupRestore) {\n");
-        js.append("          Object.keys(sharedObj).forEach(function(k){ localStorage.setItem(k, sharedObj[k]); });\n");
-        js.append("          if (sharedPresetsRaw && sharedPresetsRaw !== '{}') {\n");
-        js.append("            localStorage.setItem('proscan_theme_presets_v1', sharedPresetsRaw);\n");
-        js.append("            localStorage.setItem('proscan_presets_ts_v1', String(sharedPresetsTs || Date.now()));\n");
-        js.append("          }\n");
-        js.append("        } else {\n");
-        js.append("          if ((!localPresets || localPresets === '{}') && sharedPresetsRaw && sharedPresetsRaw !== '{}') {\n");
-        js.append("            Object.keys(sharedObj).forEach(function(k){ localStorage.setItem(k, sharedObj[k]); });\n");
-        js.append("            localStorage.setItem('proscan_theme_presets_v1', sharedPresetsRaw);\n");
-        js.append("            localStorage.setItem('proscan_presets_ts_v1', String(sharedPresetsTs || Date.now()));\n");
-        js.append("          } else if (sharedPresetsRaw && sharedPresetsRaw !== '{}' && (sharedPresetsTs >= localPresetsTs || (sharedPresetsTs === 0 && sharedTs > localTs))) {\n");
-        js.append("            localStorage.setItem('proscan_theme_presets_v1', sharedPresetsRaw);\n");
-        js.append("            if (sharedPresetsTs > 0) localStorage.setItem('proscan_presets_ts_v1', String(sharedPresetsTs));\n");
-        js.append("          } else if (localPresets && localPresets !== '{}' && localPresetsTs > sharedPresetsTs) {\n");
-        js.append("            if (window.AndroidApp && window.AndroidApp.saveNativePresets) window.AndroidApp.saveNativePresets(localPresets, localPresetsTs);\n");
-        js.append("          }\n");
-        js.append("        }\n");
-        js.append("        if (forceBackupRestore && window.AndroidApp && window.AndroidApp.clearPendingBackupRestore) window.AndroidApp.clearPendingBackupRestore();\n");
-        js.append("        var chosenLookRaw = null;\n");
-        js.append("        if ((forceBackupRestore || sharedTs > localTs) && sharedObj['proscan_last_look_v1']) {\n");
-        js.append("          chosenLookRaw = sharedObj['proscan_last_look_v1'];\n");
-        js.append("          localStorage.setItem('proscan_last_look_v1', chosenLookRaw);\n");
-        js.append("          if (sharedTs > 0) localStorage.setItem('proscan_last_look_ts_v1', String(sharedTs));\n");
-        js.append("        } else if (localStorage.getItem('proscan_last_look_v1')) {\n");
-        js.append("          chosenLookRaw = localStorage.getItem('proscan_last_look_v1');\n");
-        js.append("        } else if (sharedObj['proscan_last_look_v1']) {\n");
-        js.append("          chosenLookRaw = sharedObj['proscan_last_look_v1'];\n");
-        js.append("          localStorage.setItem('proscan_last_look_v1', chosenLookRaw);\n");
-        js.append("        }\n");
-        js.append("        if (chosenLookRaw && typeof applyThemeSnapshot === 'function') {\n");
-        js.append("          applyThemeSnapshot(JSON.parse(chosenLookRaw));\n");
-        js.append("        } else {\n");
-        js.append("          var migSkinId = localStorage.getItem('proscan_active_skin_id_v1') || sharedObj['proscan_active_skin_id_v1'] || '';\n");
-        js.append("          var migFs = (localStorage.getItem('proscan_fullscreen_skin_v1') || sharedObj['proscan_fullscreen_skin_v1']) === 'true';\n");
-        js.append("          var fullSid = migSkinId ? (migFs ? ('fs-' + migSkinId) : migSkinId) : '';\n");
-        js.append("          var foundIdx = fullSid ? skins.findIndex(function(s){ return s.id === fullSid; }) : -1;\n");
-        js.append("          if (foundIdx !== -1) window.applySkin(foundIdx);\n");
-        js.append("          else window.applySkin(parseInt(localStorage.getItem('proscan_skin_index')||'0',10)||0);\n");
-        js.append("        }\n");
-        js.append("        var initMeter = ").append(meterPref).append(";\n");
-        js.append("        if (initMeter >= 0 && typeof window.__applySigMeterStyle === 'function') window.__applySigMeterStyle(initMeter, false);\n");
-        js.append("        var initLite = ").append(litePref).append(";\n");
-        js.append("        if (initLite >= 0 && typeof window.__applyScannerLiteMode === 'function') window.__applyScannerLiteMode(initLite === 1, false);\n");
-        js.append("        var initDsp = ").append(dspPref).append(";\n");
-        js.append("        if (initDsp >= 0 && typeof window.__applyScannerDspState === 'function') window.__applyScannerDspState(initDsp === 1, false);\n");
-        js.append("        var initVoice = ").append(voicePref).append(";\n");
-        js.append("        if (typeof window.__setVoiceReadoutState === 'function') window.__setVoiceReadoutState(initVoice, false, false);\n");
-        js.append("      } catch(e) {}\n");
-        js.append("      window.__restoringLastLook = false;\n");
-        js.append("      window.__syncThemeInMem();\n");
-        js.append("    }\n");
+        /* Theme/skin restore moved to end of injectEnhancements() so #btn-scanner-dsp and #btn-voice-toggle already exist on first pass */
 
         js.append("    var dw = document.getElementById('device-wrapper');\n");
         js.append("    if (dw) dw.classList.remove('flipping-out');\n");
@@ -3876,6 +3826,96 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          }\n");
         js.append("        }\n");
         js.append("      });\n");
+        js.append("    }\n");
+        js.append("    if (!window.__crossIpSynced && typeof applySkin === 'function' && window.__fsAlternatingSkinsHooked && document.getElementById('btn-voice-toggle') && document.getElementById('btn-scanner-dsp')) {\n");
+        js.append("      window.__crossIpSynced = true;\n");
+        js.append("      window.__restoringLastLook = true;\n");
+        js.append("      var __restoredTargetSkinIdx = -1;\n");
+        js.append("      try {\n");
+        js.append("        var forceBackupRestore = ").append(pendingRestorePref).append(";\n");
+        js.append("        var sharedRaw = ").append(safeShared).append(";\n");
+        js.append("        var sharedObj = (sharedRaw && sharedRaw.length > 2) ? JSON.parse(sharedRaw) : {};\n");
+        js.append("        var nativeLastSkinId = ").append(safeNativeLastSkin).append(";\n");
+        js.append("        var nativePresetsRaw = ").append(safeNativePresets).append(";\n");
+        js.append("        var nativePresetsTs = ").append(nativePresetsTs).append(";\n");
+        js.append("        var localPresets = localStorage.getItem('proscan_theme_presets_v1') || '';\n");
+        js.append("        var localPresetsTs = parseInt(localStorage.getItem('proscan_presets_ts_v1') || '0', 10) || 0;\n");
+        js.append("        var sharedPresetsRaw = (nativePresetsRaw && nativePresetsRaw.length > 2 && nativePresetsRaw !== '{}') ? nativePresetsRaw : (sharedObj['proscan_theme_presets_v1'] || '');\n");
+        js.append("        var sharedPresetsTs = Math.max(nativePresetsTs || 0, parseInt(sharedObj['proscan_presets_ts_v1'] || '0', 10) || 0);\n");
+        js.append("        var localTs = parseInt(localStorage.getItem('proscan_last_look_ts_v1') || '0', 10) || 0;\n");
+        js.append("        var sharedTs = parseInt(sharedObj['proscan_last_look_ts_v1'] || '0', 10) || 0;\n");
+        js.append("        if (forceBackupRestore) {\n");
+        js.append("          Object.keys(sharedObj).forEach(function(k){ localStorage.setItem(k, sharedObj[k]); });\n");
+        js.append("          if (sharedPresetsRaw && sharedPresetsRaw !== '{}') {\n");
+        js.append("            localStorage.setItem('proscan_theme_presets_v1', sharedPresetsRaw);\n");
+        js.append("            localStorage.setItem('proscan_presets_ts_v1', String(sharedPresetsTs || Date.now()));\n");
+        js.append("          }\n");
+        js.append("        } else {\n");
+        js.append("          if ((!localPresets || localPresets === '{}') && sharedPresetsRaw && sharedPresetsRaw !== '{}') {\n");
+        js.append("            Object.keys(sharedObj).forEach(function(k){ localStorage.setItem(k, sharedObj[k]); });\n");
+        js.append("            localStorage.setItem('proscan_theme_presets_v1', sharedPresetsRaw);\n");
+        js.append("            localStorage.setItem('proscan_presets_ts_v1', String(sharedPresetsTs || Date.now()));\n");
+        js.append("          } else if (sharedPresetsRaw && sharedPresetsRaw !== '{}' && (sharedPresetsTs >= localPresetsTs || (sharedPresetsTs === 0 && sharedTs > localTs))) {\n");
+        js.append("            localStorage.setItem('proscan_theme_presets_v1', sharedPresetsRaw);\n");
+        js.append("            if (sharedPresetsTs > 0) localStorage.setItem('proscan_presets_ts_v1', String(sharedPresetsTs));\n");
+        js.append("          } else if (localPresets && localPresets !== '{}' && localPresetsTs > sharedPresetsTs) {\n");
+        js.append("            if (window.AndroidApp && window.AndroidApp.saveNativePresets) window.AndroidApp.saveNativePresets(localPresets, localPresetsTs);\n");
+        js.append("          }\n");
+        js.append("        }\n");
+        js.append("        if (forceBackupRestore && window.AndroidApp && window.AndroidApp.clearPendingBackupRestore) window.AndroidApp.clearPendingBackupRestore();\n");
+        js.append("        var chosenLookRaw = null;\n");
+        js.append("        if ((forceBackupRestore || sharedTs > localTs) && sharedObj['proscan_last_look_v1']) {\n");
+        js.append("          chosenLookRaw = sharedObj['proscan_last_look_v1'];\n");
+        js.append("          localStorage.setItem('proscan_last_look_v1', chosenLookRaw);\n");
+        js.append("          if (sharedTs > 0) localStorage.setItem('proscan_last_look_ts_v1', String(sharedTs));\n");
+        js.append("        } else if (localStorage.getItem('proscan_last_look_v1')) {\n");
+        js.append("          chosenLookRaw = localStorage.getItem('proscan_last_look_v1');\n");
+        js.append("        } else if (sharedObj['proscan_last_look_v1']) {\n");
+        js.append("          chosenLookRaw = sharedObj['proscan_last_look_v1'];\n");
+        js.append("          localStorage.setItem('proscan_last_look_v1', chosenLookRaw);\n");
+        js.append("        }\n");
+        js.append("        var snapObj = null;\n");
+        js.append("        if (chosenLookRaw) { try { snapObj = JSON.parse(chosenLookRaw); } catch(e) {} }\n");
+        js.append("        if (snapObj && typeof applyThemeSnapshot === 'function') {\n");
+        js.append("          var fsFlag = (localStorage.getItem('proscan_fullscreen_skin_v1') || sharedObj['proscan_fullscreen_skin_v1']) === 'true';\n");
+        js.append("          if (!forceBackupRestore && nativeLastSkinId && skins.some(function(s){ return s.id === nativeLastSkinId; })) {\n");
+        js.append("            snapObj.skinId = nativeLastSkinId;\n");
+        js.append("          } else if (snapObj.skinId && snapObj.skinId.indexOf('fs-') !== 0 && fsFlag && skins.some(function(s){ return s.id === 'fs-' + snapObj.skinId; })) {\n");
+        js.append("            snapObj.skinId = 'fs-' + snapObj.skinId;\n");
+        js.append("          }\n");
+        js.append("          __restoredTargetSkinIdx = skins.findIndex(function(s){ return s.id === snapObj.skinId; });\n");
+        js.append("          applyThemeSnapshot(snapObj);\n");
+        js.append("        } else {\n");
+        js.append("          var migSkinId = localStorage.getItem('proscan_active_skin_id_v1') || sharedObj['proscan_active_skin_id_v1'] || '';\n");
+        js.append("          var migFs = (localStorage.getItem('proscan_fullscreen_skin_v1') || sharedObj['proscan_fullscreen_skin_v1']) === 'true';\n");
+        js.append("          var fullSid = (!forceBackupRestore && nativeLastSkinId) ? nativeLastSkinId : (migSkinId ? (migFs ? ('fs-' + migSkinId) : migSkinId) : '');\n");
+        js.append("          var foundIdx = fullSid ? skins.findIndex(function(s){ return s.id === fullSid; }) : -1;\n");
+        js.append("          if (foundIdx !== -1) { __restoredTargetSkinIdx = foundIdx; window.applySkin(foundIdx); }\n");
+        js.append("          else { __restoredTargetSkinIdx = parseInt(localStorage.getItem('proscan_skin_index')||'0',10)||0; window.applySkin(__restoredTargetSkinIdx); }\n");
+        js.append("        }\n");
+        js.append("        var initMeter = ").append(meterPref).append(";\n");
+        js.append("        if (initMeter >= 0 && typeof window.__applySigMeterStyle === 'function') window.__applySigMeterStyle(initMeter, false);\n");
+        js.append("        var initLite = ").append(litePref).append(";\n");
+        js.append("        if (initLite >= 0 && typeof window.__applyScannerLiteMode === 'function') window.__applyScannerLiteMode(initLite === 1, false);\n");
+        js.append("        var initDsp = ").append(dspPref).append(";\n");
+        js.append("        if (initDsp >= 0 && typeof window.__applyScannerDspState === 'function') window.__applyScannerDspState(initDsp === 1, false);\n");
+        js.append("        var initVoice = ").append(voicePref).append(";\n");
+        js.append("        if (typeof window.__setVoiceReadoutState === 'function') window.__setVoiceReadoutState(initVoice, false, false);\n");
+        js.append("      } catch(e) {}\n");
+        js.append("      window.__restoringLastLook = false;\n");
+        js.append("      if (__restoredTargetSkinIdx >= 0 && !window.__postLoadSkinGuard) {\n");
+        js.append("        window.__postLoadSkinGuard = true;\n");
+        js.append("        window.addEventListener('load', function() {\n");
+        js.append("          setTimeout(function() {\n");
+        js.append("            try {\n");
+        js.append("              window.__restoringLastLook = true;\n");
+        js.append("              window.applySkin(__restoredTargetSkinIdx);\n");
+        js.append("              window.__restoringLastLook = false;\n");
+        js.append("            } catch(e) {}\n");
+        js.append("          }, 60);\n");
+        js.append("        });\n");
+        js.append("      }\n");
+        js.append("      window.__syncThemeInMem();\n");
         js.append("    }\n");
         js.append("  } catch (e) {}\n");
         js.append("})();");
