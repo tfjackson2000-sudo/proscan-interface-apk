@@ -1849,11 +1849,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i++) {
                         JSONObject a = assets.optJSONObject(i);
-                        if (a != null && a.optString("name", "").toLowerCase(Locale.ROOT).endsWith(".apk")) {
-                            String dl = a.optString("browser_download_url", "");
-                            if (!dl.isEmpty()) {
-                                downloadUrl = dl;
-                                break;
+                        if (a != null) {
+                            String aName = a.optString("name", "").toLowerCase(Locale.ROOT);
+                            if (aName.equals("proscan-interface.apk")) {
+                                String dl = a.optString("browser_download_url", "");
+                                if (!dl.isEmpty()) {
+                                    downloadUrl = dl;
+                                    break;
+                                }
                             }
                         }
                     }
