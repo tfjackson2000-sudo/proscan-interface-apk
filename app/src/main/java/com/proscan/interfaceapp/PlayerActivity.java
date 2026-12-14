@@ -1430,7 +1430,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    '.top-center-slot{justify-self:center!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:8px!important;}' +\n");
         js.append("    '.top-leds-right{justify-self:end!important;display:inline-flex!important;gap:8px!important;align-items:center!important;}' +\n");
         js.append("    '.buttons-box{gap:8px!important;padding:9px!important;}#mech-bay{height:216px!important;}' +\n");
-        js.append("    '.player-power-row{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:6px!important;height:36px!important;width:100%!important;}' +\n");
+        js.append("    '.player-power-row{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:6px!important;height:36px!important;width:100%!important;}' +\n");
         js.append("    '.player-power-row .btn{font-size:11.5px!important;font-weight:900!important;letter-spacing:0.6px!important;gap:6px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;}' +\n");
         js.append("    '.inline-led{width:8px!important;height:8px!important;border-radius:50%!important;background:#ff3333!important;border:1px solid #ff6666!important;box-shadow:0 0 5px #ff3333!important;flex-shrink:0!important;}' +\n");
         js.append("    '.state-btn.active .inline-led{background:#39ff14!important;border:1px solid #7cff66!important;box-shadow:0 0 6px #39ff14!important;}' +\n");
@@ -1723,7 +1723,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      '</div>' +\n");
         js.append("      '<div class=\"top-leds-right\">' +\n");
         js.append("        '<button id=\"btn-player-lamp\" type=\"button\" title=\"Tap: Bedroom Lights | Hold: Setup Alexa Routine URL\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">LAMP</span></button>' +\n");
-        js.append("        '<button id=\"btn-player-exit\" type=\"button\" class=\"active\" title=\"Tap: Clean Exit App | Hold: Minimize\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">EXIT</span></button>' +\n");
+        js.append("        '<button id=\"btn-player-exit\" type=\"button\" class=\"active\" title=\"Tap: Clean Exit App\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">EXIT</span></button>' +\n");
         js.append("      '</div>';\n");
 
         js.append("    var ledBarsWrap = document.getElementById('sm-led-bars');\n");
@@ -1808,24 +1808,9 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      document.documentElement.classList.add('tv-shutting-down');\n");
         js.append("      setTimeout(function() { if (window.PlayerBridge && window.PlayerBridge.exitEntireApp) window.PlayerBridge.exitEntireApp(); }, 720);\n");
         js.append("    };\n");
-        js.append("    var exTimer = null, exLong = false;\n");
-        js.append("    exBtn.addEventListener('pointerdown', function() {\n");
-        js.append("      clearTimeout(exTimer); exLong = false;\n");
-        js.append("      exTimer = setTimeout(function() {\n");
-        js.append("        exTimer = null; exLong = true;\n");
-        js.append("        if (navigator.vibrate) navigator.vibrate(35);\n");
-        js.append("        if (window.PlayerBridge && window.PlayerBridge.minimizeApp) window.PlayerBridge.minimizeApp();\n");
-        js.append("      }, 500);\n");
+        js.append("    exBtn.addEventListener('click', function() {\n");
+        js.append("      window.__performPlayerPowerOff();\n");
         js.append("    });\n");
-        js.append("    exBtn.addEventListener('pointerup', function() {\n");
-        js.append("      var wasTap = exTimer !== null; clearTimeout(exTimer); exTimer = null;\n");
-        js.append("      if (wasTap && !exLong) {\n");
-        js.append("        window.__performPlayerPowerOff();\n");
-        js.append("      }\n");
-        js.append("    });\n");
-        js.append("    exBtn.addEventListener('pointerleave', function() { clearTimeout(exTimer); exTimer = null; });\n");
-        js.append("    exBtn.addEventListener('pointercancel', function() { clearTimeout(exTimer); exTimer = null; });\n");
-        js.append("    exBtn.addEventListener('contextmenu', function(ev) { ev.preventDefault(); });\n");
         js.append("  }\n");
         /* Live Top S-Meter & RX/LOG LED Animator (Reacts to Both Broadcast Radio & Archive Tracks!) */
         js.append("  var smCarrierLvl = 0, smAudioLvl = 0, smPhase = 0;\n");
@@ -1973,9 +1958,17 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      var pSndBtn = document.createElement('button');\n");
         js.append("      pSndBtn.id = 'btn-player-scanner-sound'; pSndBtn.className = 'btn state-btn'; pSndBtn.type = 'button';\n");
         js.append("      pSndBtn.innerHTML = '<span class=\"inline-led\"></span> SOUND';\n");
+        js.append("      var pToolsBtn = document.createElement('button');\n");
+        js.append("      pToolsBtn.id = 'btn-player-tools'; pToolsBtn.className = 'btn'; pToolsBtn.type = 'button';\n");
+        js.append("      pToolsBtn.innerText = 'TOOLS';\n");
         js.append("      pwrRow.appendChild(pPwrBtn);\n");
         js.append("      pwrRow.appendChild(pSndBtn);\n");
+        js.append("      pwrRow.appendChild(pToolsBtn);\n");
         js.append("      origTopRow.parentNode.insertBefore(pwrRow, origTopRow);\n");
+        js.append("      pToolsBtn.addEventListener('click', function() {\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.openToolsMenu) window.PlayerBridge.openToolsMenu();\n");
+        js.append("      });\n");
         js.append("      window.__syncPlayerScannerPowerBtns = function() {\n");
         js.append("        try {\n");
         js.append("          var pOn = Boolean(window.PlayerBridge && window.PlayerBridge.isScannerPowerOn && window.PlayerBridge.isScannerPowerOn());\n");
@@ -3978,6 +3971,11 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         @JavascriptInterface
         public boolean toggleScannerSound() {
             return MainActivity.toggleScannerSoundFromExternal();
+        }
+
+        @JavascriptInterface
+        public void openToolsMenu() {
+            MainActivity.openToolsMenuFromExternal(PlayerActivity.this);
         }
 
         @JavascriptInterface

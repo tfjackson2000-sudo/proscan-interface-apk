@@ -138,6 +138,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         return next;
     }
 
+    public static void openToolsMenuFromExternal(final Activity host) {
+        final MainActivity inst = sActiveMainInstance;
+        if (inst != null && host != null) {
+            host.runOnUiThread(() -> inst.showPresetsBackupMenuOn(host));
+        }
+    }
+
     public static boolean disconnectTailscaleIfUsedStatic() {
         MainActivity inst = sActiveMainInstance;
         if (inst != null) {
@@ -3215,6 +3222,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        '.top-leds-right{justify-self:end!important;gap:8px!important;align-items:center!important;}' +\n");
         js.append("        '.top-right-group{height:34px!important;}' +\n");
         js.append("        '.top-right-group .btn{font-size:11px!important;}' +\n");
+        js.append("        '.top-right-group{grid-template-columns:repeat(3,minmax(0,1fr))!important;}' +\n");
         js.append("        '.scanner-nav-6{display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:4px!important;height:32px!important;}' +\n");
         js.append("        '.scanner-nav-6 .btn{font-size:8.5px!important;letter-spacing:-0.3px!important;padding:2px 1px!important;white-space:nowrap!important;}' +\n");
         js.append("        '.essential-controls{grid-auto-rows:33px!important;gap:6px!important;}' +\n");
@@ -4611,6 +4619,16 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          window.__toggleScannerMute();\n");
         js.append("        });\n");
         js.append("      }\n");
+        js.append("      if (aBtn.parentNode && !document.getElementById('btn-tools-open')) {\n");
+        js.append("        var toolsBtn = document.createElement('button');\n");
+        js.append("        toolsBtn.id = 'btn-tools-open'; toolsBtn.className = 'btn'; toolsBtn.type = 'button';\n");
+        js.append("        toolsBtn.innerText = 'TOOLS';\n");
+        js.append("        toolsBtn.addEventListener('click', function() {\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("          if (window.AndroidApp && window.AndroidApp.openToolsMenu) window.AndroidApp.openToolsMenu();\n");
+        js.append("        });\n");
+        js.append("        aBtn.parentNode.appendChild(toolsBtn);\n");
+        js.append("      }\n");
         js.append("    }\n");
 
         /* Top LEDs Right: LAMP (Momentary 800ms Flash) and PWR */
@@ -4649,7 +4667,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         js.append("      var exitBtn = document.createElement('button');\n");
         js.append("      exitBtn.id = 'btn-hardware-exit'; exitBtn.type = 'button';\n");
-        js.append("      exitBtn.title = 'Tap: Clean Exit App | Hold: Minimize, JSON Backup & Tools';\n");
+        js.append("      exitBtn.title = 'Tap: Clean Exit App';\n");
         js.append("      exitBtn.innerHTML = '<div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">EXIT</span>';\n");
         js.append("      exitBtn.classList.add('active');\n");
         js.append("      ledsRight.appendChild(exitBtn);\n");
@@ -4684,24 +4702,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        setTimeout(function() { if (window.AndroidApp) window.AndroidApp.exitApp(); }, 720);\n");
         js.append("      };\n");
 
-        js.append("      var exTimer = null, exLong = false;\n");
-        js.append("      exitBtn.addEventListener('pointerdown', function() {\n");
-        js.append("        clearTimeout(exTimer); exLong = false;\n");
-        js.append("        exTimer = setTimeout(function() {\n");
-        js.append("          exTimer = null; exLong = true;\n");
-        js.append("          if (navigator.vibrate) navigator.vibrate(35);\n");
-        js.append("          if (window.AndroidApp && window.AndroidApp.openToolsMenu) window.AndroidApp.openToolsMenu();\n");
-        js.append("        }, 500);\n");
+        js.append("      exitBtn.addEventListener('click', function() {\n");
+        js.append("        window.__performScannerPowerOff();\n");
         js.append("      });\n");
-        js.append("      exitBtn.addEventListener('pointerup', function() {\n");
-        js.append("        var wasTap = exTimer !== null; clearTimeout(exTimer); exTimer = null;\n");
-        js.append("        if (wasTap && !exLong) {\n");
-        js.append("          window.__performScannerPowerOff();\n");
-        js.append("        }\n");
-        js.append("      });\n");
-        js.append("      exitBtn.addEventListener('pointerleave', function() { clearTimeout(exTimer); exTimer = null; });\n");
-        js.append("      exitBtn.addEventListener('pointercancel', function() { clearTimeout(exTimer); exTimer = null; });\n");
-        js.append("      exitBtn.addEventListener('contextmenu', function(ev) { ev.preventDefault(); });\n");
         js.append("    }\n");
         js.append("    if (!window.__crossIpSynced && typeof applySkin === 'function' && window.__fsAlternatingSkinsHooked && document.getElementById('btn-voice-toggle') && document.getElementById('btn-scanner-dsp')) {\n");
         js.append("      window.__crossIpSynced = true;\n");
@@ -4931,9 +4934,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         };
     }
 
-    private LinearLayout createThemedTile(String title, String subtitle, int[] pal, View.OnClickListener onClick) {
-        float d = getResources().getDisplayMetrics().density;
-        LinearLayout tile = new LinearLayout(this);
+    private LinearLayout createThemedTile(Activity ctx, String title, String subtitle, int[] pal, View.OnClickListener onClick) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        LinearLayout tile = new LinearLayout(ctx);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER_VERTICAL);
         int padH = (int) (11 * d);
@@ -4954,7 +4957,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             tile.setBackground(bg);
         }
 
-        TextView tvTitle = new TextView(this);
+        TextView tvTitle = new TextView(ctx);
         tvTitle.setText(title);
         tvTitle.setTextColor(pal[6]);
         tvTitle.setTextSize(11.5f);
@@ -4963,7 +4966,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         tvTitle.setSingleLine(true);
         tile.addView(tvTitle);
 
-        TextView tvSub = new TextView(this);
+        TextView tvSub = new TextView(ctx);
         tvSub.setText(subtitle);
         tvSub.setTextColor(pal[7]);
         tvSub.setTextSize(9.5f);
@@ -4977,9 +4980,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         return tile;
     }
 
-    private Button createThemedActionButton(String label, int bgTop, int bgBot, int borderColor, int textColor, int rippleColor) {
-        float d = getResources().getDisplayMetrics().density;
-        Button b = new Button(this);
+    private Button createThemedActionButton(Activity ctx, String label, int bgTop, int bgBot, int borderColor, int textColor, int rippleColor) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        Button b = new Button(ctx);
         b.setText(label);
         b.setAllCaps(true);
         b.setTextColor(textColor);
@@ -5002,14 +5005,18 @@ public class MainActivity extends Activity implements SensorEventListener {
         return b;
     }
 
-    private Dialog createThemedModalDialog(LinearLayout contentCard, boolean cancelable) {
-        float d = getResources().getDisplayMetrics().density;
-        Dialog dialog = new Dialog(this);
+    private Button createThemedActionButton(String label, int bgTop, int bgBot, int borderColor, int textColor, int rippleColor) {
+        return createThemedActionButton(this, label, bgTop, bgBot, borderColor, textColor, rippleColor);
+    }
+
+    private Dialog createThemedModalDialog(Activity ctx, LinearLayout contentCard, boolean cancelable) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        Dialog dialog = new Dialog(ctx);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCancelable(cancelable);
         dialog.setCanceledOnTouchOutside(cancelable);
 
-        ScrollView sv = new ScrollView(this);
+        ScrollView sv = new ScrollView(ctx);
         sv.setFillViewport(false);
         sv.addView(contentCard);
         dialog.setContentView(sv);
@@ -5020,7 +5027,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             WindowManager.LayoutParams lp = win.getAttributes();
             lp.dimAmount = 0.74f;
-            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
             lp.width = Math.min((int) (screenW * 0.92f), (int) (420 * d));
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
             win.setAttributes(lp);
@@ -5028,9 +5035,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         return dialog;
     }
 
-    private LinearLayout createThemedCardShell(String headerTitle, String badgeText, int[] pal) {
-        float d = getResources().getDisplayMetrics().density;
-        LinearLayout card = new LinearLayout(this);
+    private Dialog createThemedModalDialog(LinearLayout contentCard, boolean cancelable) {
+        return createThemedModalDialog(this, contentCard, cancelable);
+    }
+
+    private LinearLayout createThemedCardShell(Activity ctx, String headerTitle, String badgeText, int[] pal) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (14 * d);
         card.setPadding(pad, pad, pad, pad);
@@ -5041,11 +5052,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         cardBg.setStroke((int) Math.max(2, 1.5f * d), pal[2]);
         card.setBackground(cardBg);
 
-        LinearLayout headerRow = new LinearLayout(this);
+        LinearLayout headerRow = new LinearLayout(ctx);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView hTitle = new TextView(this);
+        TextView hTitle = new TextView(ctx);
         hTitle.setText(headerTitle);
         hTitle.setTextColor(pal[8]);
         hTitle.setTextSize(12.5f);
@@ -5054,7 +5065,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         headerRow.addView(hTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         if (badgeText != null && !badgeText.isEmpty()) {
-            TextView badge = new TextView(this);
+            TextView badge = new TextView(ctx);
             badge.setText(badgeText.toUpperCase(Locale.US));
             badge.setTextColor(pal[7]);
             badge.setTextSize(9f);
@@ -5069,7 +5080,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         card.addView(headerRow);
 
-        View divider = new View(this);
+        View divider = new View(ctx);
         divider.setBackgroundColor(pal[5]);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, (int) Math.max(1, 1 * d));
@@ -5080,14 +5091,23 @@ public class MainActivity extends Activity implements SensorEventListener {
         return card;
     }
 
+    private LinearLayout createThemedCardShell(String headerTitle, String badgeText, int[] pal) {
+        return createThemedCardShell(this, headerTitle, badgeText, pal);
+    }
+
     private void showPresetsBackupMenu() {
+        showPresetsBackupMenuOn(this);
+    }
+
+    private void showPresetsBackupMenuOn(final Activity host) {
+        final boolean isExternal = (host != this);
         final String skinBase = resolveActiveSkinBaseId();
         final int[] pal = getActiveSkinPalette(skinBase);
-        final float d = getResources().getDisplayMetrics().density;
+        final float d = host.getResources().getDisplayMetrics().density;
         final String badge = skinBase.isEmpty() ? "TOOLS" : skinBase.replace('-', ' ');
 
-        LinearLayout card = createThemedCardShell("APP TOOLS & BACKUPS", badge, pal);
-        final Dialog dialog = createThemedModalDialog(card, true);
+        LinearLayout card = createThemedCardShell(host, "APP TOOLS & BACKUPS", badge, pal);
+        final Dialog dialog = createThemedModalDialog(host, card, true);
 
         String[][] items = new String[][]{
                 {"MINIMIZE APP", "Keep audio running"},
@@ -5101,10 +5121,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         };
 
         View.OnClickListener[] actions = new View.OnClickListener[]{
-                v -> { dialog.dismiss(); moveTaskToBack(true); },
+                v -> { dialog.dismiss(); host.moveTaskToBack(true); },
                 v -> { dialog.dismiss(); manualReconnectAudio(); },
                 v -> { dialog.dismiss(); toggleTalksportAndRadio5(); },
-                v -> { dialog.dismiss(); checkForApkUpdate(); },
+                v -> {
+                    dialog.dismiss();
+                    if (isExternal) { host.finish(); mainHandler.postDelayed(this::checkForApkUpdate, 200L); }
+                    else checkForApkUpdate();
+                },
                 v -> {
                     dialog.dismiss();
                     saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), true);
@@ -5112,26 +5136,38 @@ public class MainActivity extends Activity implements SensorEventListener {
                 },
                 v -> {
                     dialog.dismiss();
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("*/*");
-                    startActivityForResult(intent, REQ_LOAD_JSON);
+                    Runnable pick = () -> {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType("*/*");
+                        startActivityForResult(intent, REQ_LOAD_JSON);
+                    };
+                    if (isExternal) { host.finish(); mainHandler.postDelayed(pick, 200L); }
+                    else pick.run();
                 },
-                v -> { dialog.dismiss(); showSetupDialog(false); },
-                v -> { dialog.dismiss(); showAlexaLampSetupDialog(); }
+                v -> {
+                    dialog.dismiss();
+                    if (isExternal) { host.finish(); mainHandler.postDelayed(() -> showSetupDialog(false), 200L); }
+                    else showSetupDialog(false);
+                },
+                v -> {
+                    dialog.dismiss();
+                    if (isExternal) { host.finish(); mainHandler.postDelayed(this::showAlexaLampSetupDialog, 200L); }
+                    else showAlexaLampSetupDialog();
+                }
         };
 
         int gap = (int) (8 * d);
         for (int i = 0; i < items.length; i += 2) {
-            LinearLayout row = new LinearLayout(this);
+            LinearLayout row = new LinearLayout(host);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout leftTile = createThemedTile(items[i][0], items[i][1], pal, actions[i]);
+            LinearLayout leftTile = createThemedTile(host, items[i][0], items[i][1], pal, actions[i]);
             LinearLayout.LayoutParams lpL = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             lpL.rightMargin = gap / 2;
             row.addView(leftTile, lpL);
 
             if (i + 1 < items.length) {
-                LinearLayout rightTile = createThemedTile(items[i + 1][0], items[i + 1][1], pal, actions[i + 1]);
+                LinearLayout rightTile = createThemedTile(host, items[i + 1][0], items[i + 1][1], pal, actions[i + 1]);
                 LinearLayout.LayoutParams lpR = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
                 lpR.leftMargin = gap / 2;
                 row.addView(rightTile, lpR);
@@ -5142,7 +5178,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             card.addView(row, rowLp);
         }
 
-        Button closeBtn = createThemedActionButton("CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        Button closeBtn = createThemedActionButton(host, "CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
         closeBtn.setOnClickListener(v -> dialog.dismiss());
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
