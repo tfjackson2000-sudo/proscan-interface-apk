@@ -588,7 +588,6 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (radioOn && scannerOn) sub.append("Radio + Scanner");
             else if (radioOn) sub.append("Broadcast Radio");
             else sub.append("Scanner Audio");
-            sub.append(duckOn ? " • Duck ON" : " • Duck OFF");
             if (netLabel != null && !netLabel.isEmpty()) sub.append(" • ").append(netLabel);
             AudioKeepAliveService.updateNotificationState(c, title, sub.toString(), isRadioPlaying() || scannerOn, duckOn);
         }
@@ -780,22 +779,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private volatile long lastAudioRecoveryMs = 0L;
     private volatile boolean transcriberOnline = false;
     private volatile long lastConnHealthCheckMs = 0L;
-    private int btTapCount = 0;
     private long lastBtTapEventMs = 0L;
-    private final Runnable btTapFlushRunnable = new Runnable() {
-        @Override
-        public void run() {
-            int count = btTapCount;
-            btTapCount = 0;
-            if (count == 1) {
-                executeMappedMediaAction(prefs.getString("bt_tap_1", "radio_play_pause"));
-            } else if (count == 2) {
-                executeMappedMediaAction(prefs.getString("bt_tap_2", "toggle_scanner_audio"));
-            } else if (count >= 3) {
-                executeMappedMediaAction(prefs.getString("bt_tap_3", "reconnect_audio"));
-            }
-        }
-    };
     private SensorManager sensorManager;
     private Sensor tiltSensor;
     private float smoothTiltX = 0f;
@@ -1647,27 +1631,96 @@ public class MainActivity extends Activity implements SensorEventListener {
         mainHandler.post(() -> {
             if (AudioKeepAliveService.ACT_BT_TAP.equals(action)) {
                 long now = System.currentTimeMillis();
-                if (now - lastBtTapEventMs < 180L) return;
+                if (now - lastBtTapEventMs < 450L) return;
                 lastBtTapEventMs = now;
-                btTapCount++;
-                mainHandler.removeCallbacks(btTapFlushRunnable);
-                if (btTapCount >= 3) {
-                    btTapFlushRunnable.run();
-                } else {
-                    mainHandler.postDelayed(btTapFlushRunnable, 1250L);
-                }
+                toggleTalksportAndRadio5();
             } else if (AudioKeepAliveService.ACT_TOGGLE_DUCK.equals(action)) {
-                executeMappedMediaAction("toggle_duck");
+                toggleTalksportAndRadio5();
             } else if (AudioKeepAliveService.ACT_RECONNECT.equals(action)) {
                 executeMappedMediaAction("reconnect_audio");
             } else if (AudioKeepAliveService.ACT_PLAY_PAUSE.equals(action)) {
-                executeMappedMediaAction(prefs.getString("bt_tap_1", "radio_play_pause"));
+                executeMappedMediaAction("radio_play_pause");
             } else if (AudioKeepAliveService.ACT_NEXT.equals(action)) {
-                executeMappedMediaAction(prefs.getString("bt_action_next", "next_station"));
+                executeMappedMediaAction("next_station");
             } else if (AudioKeepAliveService.ACT_PREV.equals(action)) {
-                executeMappedMediaAction(prefs.getString("bt_action_prev", "prev_station"));
+                executeMappedMediaAction("prev_station");
             }
         });
+    }
+
+    private boolean isTalksportMatch(String name, String url) {
+        String n = name != null ? name.toLowerCase(Locale.ROOT) : "";
+        String u = url != null ? url.toLowerCase(Locale.ROOT) : "";
+        return n.contains("talksport") || n.contains("talk sport") || u.contains("talksport");
+    }
+
+    private boolean isRadio5LiveMatch(String name, String url) {
+        String n = name != null ? name.toLowerCase(Locale.ROOT) : "";
+        String u = url != null ? url.toLowerCase(Locale.ROOT) : "";
+        return n.contains("5 live") || n.contains("radio 5") || n.contains("5live") || n.contains("five live")
+                || u.contains("five_live") || u.contains("5live");
+    }
+
+    private void toggleTalksportAndRadio5() {
+        try {
+            if (!PriorityRadioEngine.isRadioPlaying()) return;
+            String curName = PriorityRadioEngine.getActiveStationName();
+            String curUrl = PriorityRadioEngine.getActiveStationUrl();
+            boolean onTalksport = isTalksportMatch(curName, curUrl);
+            boolean onRadio5 = isRadio5LiveMatch(curName, curUrl);
+            if (!onTalksport && !onRadio5) return;
+
+            String raw = prefs.getString("radio_stations_json", "[]");
+            if (raw == null || raw.trim().length() <= 2) {
+                try {
+                    JSONObject shared = new JSONObject(prefs.getString("shared_web_storage", "{}"));
+                    String fromShared = shared.optString("proscan_radio_stations_v3", "[]");
+                    if (fromShared != null && fromShared.trim().startsWith("[")) raw = fromShared;
+                } catch (Exception ignored) {}
+            }
+            if (raw == null || !raw.trim().startsWith("[")) return;
+
+            JSONArray arr = new JSONArray(raw);
+            String tsUrl = "", tsName = "";
+            String r5Url = "", r5Name = "";
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject s = arr.optJSONObject(i);
+                if (s == null) continue;
+                String nm = s.optString("name", "").trim();
+                String ur = s.optString("url", "").trim();
+                if (nm.isEmpty() || ur.isEmpty()) continue;
+                String lowNm = nm.toLowerCase(Locale.ROOT);
+                if (isTalksportMatch(nm, ur)) {
+                    boolean isTs2 = lowNm.contains("talksport 2") || lowNm.contains("talksport2") || lowNm.contains("talk sport 2");
+                    if (tsUrl.isEmpty() || !isTs2) {
+                        tsUrl = ur;
+                        tsName = nm;
+                    }
+                }
+                if (isRadio5LiveMatch(nm, ur)) {
+                    boolean isExtra = lowNm.contains("extra");
+                    if (r5Url.isEmpty() || !isExtra) {
+                        r5Url = ur;
+                        r5Name = nm;
+                    }
+                }
+            }
+
+            String targetUrl = onTalksport ? r5Url : tsUrl;
+            String targetName = onTalksport ? r5Name : tsName;
+            if (targetUrl.isEmpty()) return;
+
+            setBgServiceRunning(true);
+            PriorityRadioEngine.startStation(MainActivity.this, prefs, targetUrl, targetName,
+                    () -> mainHandler.post(this::syncMediaNotificationNow), null);
+            PriorityRadioEngine.notifyStationChanged(targetUrl, targetName, true, "bt_double_tap");
+            syncMediaNotificationNow();
+            Toast.makeText(this, "Radio: " + targetName, Toast.LENGTH_SHORT).show();
+            if (webView != null) {
+                String safeHud = JSONObject.quote("RADIO: " + targetName.toUpperCase(Locale.ROOT));
+                webView.evaluateJavascript("try{if(typeof showDisplayHud==='function')showDisplayHud(" + safeHud + ",1400);}catch(e){}", null);
+            }
+        } catch (Exception ignored) {}
     }
 
     private void cycleSavedRadioStation(int delta) {
@@ -2760,7 +2813,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         AudioKeepAliveService.setMediaControlListener(null);
         mainHandler.removeCallbacks(periodicInjector);
         mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
-        mainHandler.removeCallbacks(btTapFlushRunnable);
         PriorityRadioEngine.stopStation();
         setBgServiceRunning(false);
         releaseScannerWakeAndWifiLocks();
@@ -4906,7 +4958,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         String[][] items = new String[][]{
                 {"MINIMIZE APP", "Keep audio running"},
                 {"RECONNECT", "Refresh live stream"},
-                {"EARBUDS & LOCK", "FreeBuds & lock screen"},
+                {"SWAP RADIO", "talkSPORT / Radio 5"},
                 {"CHECK UPDATE", "Latest GitHub APK"},
                 {"SAVE BACKUP", "Export JSON presets"},
                 {"LOAD BACKUP", "Restore JSON file"},
@@ -4917,7 +4969,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         View.OnClickListener[] actions = new View.OnClickListener[]{
                 v -> { dialog.dismiss(); moveTaskToBack(true); },
                 v -> { dialog.dismiss(); manualReconnectAudio(); },
-                v -> { dialog.dismiss(); showBluetoothButtonConfigDialog(); },
+                v -> { dialog.dismiss(); toggleTalksportAndRadio5(); },
                 v -> { dialog.dismiss(); checkForApkUpdate(); },
                 v -> {
                     dialog.dismiss();
@@ -5483,7 +5535,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         AudioKeepAliveService.setMediaControlListener(null);
         mainHandler.removeCallbacks(periodicInjector);
         mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
-        mainHandler.removeCallbacks(btTapFlushRunnable);
         try { if (sensorManager != null) sensorManager.unregisterListener(this); } catch (Exception ignored) {}
         try { unregisterReceiver(noisyAudioReceiver); } catch (Exception ignored) {}
         try {

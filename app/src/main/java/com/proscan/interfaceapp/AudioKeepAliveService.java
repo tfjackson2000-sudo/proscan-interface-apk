@@ -180,13 +180,10 @@ public class AudioKeepAliveService extends Service {
                             PlaybackState.PLAYBACK_POSITION_UNKNOWN,
                             curPlaying ? 1.0f : 0.0f);
 
-            int duckIcon = curDuckOn
-                    ? android.R.drawable.ic_lock_silent_mode_off
-                    : android.R.drawable.ic_lock_silent_mode;
             psb.addCustomAction(new PlaybackState.CustomAction.Builder(
                     ACT_TOGGLE_DUCK,
-                    curDuckOn ? "Duck: ON" : "Duck: OFF",
-                    duckIcon
+                    "talkSPORT / 5 Live",
+                    android.R.drawable.ic_menu_revert
             ).build());
 
             psb.addCustomAction(new PlaybackState.CustomAction.Builder(
@@ -232,8 +229,6 @@ public class AudioKeepAliveService extends Service {
 
         int playPauseIcon = curPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play;
         String playPauseLabel = curPlaying ? "Pause" : "Play";
-        int duckIcon = curDuckOn ? android.R.drawable.ic_lock_silent_mode_off : android.R.drawable.ic_lock_silent_mode;
-        String duckLabel = curDuckOn ? "Duck ON" : "Duck OFF";
 
         builder.addAction(new Notification.Action.Builder(
                 Icon.createWithResource(this, android.R.drawable.ic_media_previous),
@@ -251,8 +246,8 @@ public class AudioKeepAliveService extends Service {
                 buildServiceActionIntent(ACT_NEXT, 203)
         ).build());
         builder.addAction(new Notification.Action.Builder(
-                Icon.createWithResource(this, duckIcon),
-                duckLabel,
+                Icon.createWithResource(this, android.R.drawable.ic_menu_revert),
+                "TS / 5 Live",
                 buildServiceActionIntent(ACT_TOGGLE_DUCK, 204)
         ).build());
         builder.addAction(new Notification.Action.Builder(
