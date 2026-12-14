@@ -310,8 +310,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         public static boolean isAutoDuckEnabled(SharedPreferences prefs) {
-            if (prefs != null) cachedPrefs = prefs;
-            return cachedPrefs == null || cachedPrefs.getBoolean("simple_auto_duck_on", true);
+            return true;
         }
 
         public static boolean toggleAutoDuck(SharedPreferences prefs) {
@@ -2729,6 +2728,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
+        public void openToolsMenu() {
+            mainHandler.post(() -> showPresetsBackupMenu());
+        }
+
+        @JavascriptInterface
         public void exitApp() { mainHandler.post(() -> closeAndExitApp()); }
     }
 
@@ -3083,21 +3087,20 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        'html[data-skin=\"neongreen\"] .btn:active{background:linear-gradient(180deg,#0b2108 0%,#051104 100%)!important;color:#ffffff!important;box-shadow:0 0 12px rgba(57,255,20,0.5),inset 0 2px 5px rgba(0,0,0,0.9)!important;}' +\n");
         js.append("        'html[data-skin=\"amber\"]{--ui-bg:radial-gradient(circle at 50% 12%,#332406 0%,#1a1203 65%,#0a0701 100%)!important;--btn-bg:linear-gradient(180deg,#422f08 0%,#211704 55%,#120c02 100%)!important;--btn-color:#ffb000!important;--btn-active-color:#ffffff!important;--btn-border:1px solid #ffb000!important;--btn-radius:7px!important;--btn-shadow:0 3px 0 #996900,0 4px 7px rgba(0,0,0,0.85),inset 0 1px 1px rgba(255,230,170,0.45)!important;--btn-shadow-active:0 0 0 #996900,inset 0 2px 5px rgba(0,0,0,0.9)!important;--btn-active-transform:translateY(2px)!important;}' +\n");
         js.append("        'html[data-skin=\"amber\"] .btn:active{background:linear-gradient(180deg,#211704 0%,#120c02 100%)!important;color:#ffffff!important;box-shadow:0 0 12px rgba(255,176,0,0.5),inset 0 2px 5px rgba(0,0,0,0.9)!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .scanner-display{height:420px!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(4),' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(5),' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(6),' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(8),' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(11),' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(12),' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] #btn-brt-toggle{display:none!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls{grid-auto-rows:44px!important;gap:8px!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > .btn{font-size:13.5px!important;font-weight:900!important;letter-spacing:0.6px!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls .scroll-btn{font-size:10.5px!important;font-weight:900!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .numpad{grid-auto-rows:40px!important;gap:7px!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .numpad .btn{font-size:16.5px!important;font-weight:900!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .top-right-group{height:38px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .scanner-display{height:470px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"][data-fullscreen-skin=\"true\"] .scanner-display, html[data-scanner-lite=\"true\"][data-skin^=\"fs-\"] .scanner-display{flex:1 1 auto!important;height:auto!important;min-height:360px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .buttons-box, html[data-scanner-lite=\"true\"] .top-btn-wrapper, html[data-scanner-lite=\"true\"] .keypads-wrapper{gap:7px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .top-right-group{height:40px!important;gap:7px!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .top-right-group .btn{font-size:12px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .scanner-nav-6{grid-template-columns:repeat(3,minmax(0,1fr))!important;height:40px!important;gap:7px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .scanner-nav-6 .btn{font-size:12px!important;font-weight:900!important;letter-spacing:0.5px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] #proscan-login-open, html[data-scanner-lite=\"true\"] #btn-brand-open, html[data-scanner-lite=\"true\"] #btn-scanner-dsp{display:none!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(n+4){display:none!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls{grid-template-columns:repeat(3,minmax(0,1fr))!important;grid-auto-rows:44px!important;gap:7px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > .btn{font-size:13px!important;font-weight:900!important;letter-spacing:0.5px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .numpad > *:nth-child(10), html[data-scanner-lite=\"true\"] .numpad > *:nth-child(12){display:none!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .numpad{grid-template-columns:repeat(5,minmax(0,1fr))!important;grid-auto-rows:44px!important;gap:7px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .numpad .btn{font-size:17px!important;font-weight:900!important;}' +\n");
         js.append("        '@media (orientation: landscape) and (max-height: 540px){' +\n");
         js.append("          '#device-wrapper{width:96vw!important;max-width:96vw!important;height:94dvh!important;max-height:94dvh!important;}' +\n");
         js.append("          '#custom-scanner-ui{display:grid!important;grid-template-columns:1.08fr 1fr!important;grid-template-rows:auto 1fr!important;gap:6px 12px!important;padding:10px 14px!important;height:100%!important;overflow:hidden!important;}' +\n");
@@ -3108,9 +3111,15 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          '.top-btn-wrapper{gap:4px!important;}' +\n");
         js.append("          '.top-right-group, html[data-scanner-lite=\"true\"] .top-right-group{height:26px!important;}' +\n");
         js.append("          '.scanner-nav-6{height:25px!important;gap:3px!important;}' +\n");
+        js.append("          'html[data-scanner-lite=\"true\"] .scanner-nav-6{height:30px!important;gap:5px!important;}' +\n");
+        js.append("          'html[data-scanner-lite=\"true\"] .scanner-nav-6 .btn{font-size:10px!important;}' +\n");
         js.append("          '.keypads-wrapper{flex-direction:row!important;gap:6px!important;flex:1!important;min-height:0!important;}' +\n");
+        js.append("          'html[data-scanner-lite=\"true\"] .keypads-wrapper{flex-direction:column!important;gap:5px!important;}' +\n");
         js.append("          '.keypad-half{flex:1!important;height:100%!important;}' +\n");
+        js.append("          'html[data-scanner-lite=\"true\"] .keypad-half:first-child{flex:0 0 34px!important;height:34px!important;}' +\n");
+        js.append("          'html[data-scanner-lite=\"true\"] .keypad-half:last-child{flex:1 1 auto!important;height:auto!important;}' +\n");
         js.append("          '.essential-controls, .numpad, html[data-scanner-lite=\"true\"] .essential-controls, html[data-scanner-lite=\"true\"] .numpad{height:100%!important;grid-auto-rows:1fr!important;gap:4px!important;}' +\n");
+        js.append("          'html[data-scanner-lite=\"true\"] .numpad{grid-template-columns:repeat(5,minmax(0,1fr))!important;gap:5px!important;}' +\n");
         js.append("          '.essential-controls > .btn, html[data-scanner-lite=\"true\"] .essential-controls > .btn{font-size:9px!important;letter-spacing:0!important;}' +\n");
         js.append("          '.essential-controls .scroll-btn, .essential-controls .split-btn-group .btn, html[data-scanner-lite=\"true\"] .essential-controls .scroll-btn{font-size:7.5px!important;}' +\n");
         js.append("          '.numpad .btn, html[data-scanner-lite=\"true\"] .numpad .btn{font-size:13px!important;}' +\n");
@@ -3675,7 +3684,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        var lb = document.getElementById('btn-lite-mode-custom');\n");
         js.append("        if (lb) {\n");
         js.append("          lb.classList.toggle('active', window.__scannerLiteMode);\n");
-        js.append("          lb.innerText = window.__scannerLiteMode ? 'LITE: ON' : 'LITE: OFF';\n");
+        js.append("          lb.innerText = window.__scannerLiteMode ? 'LITE OFF' : 'LITE: OFF';\n");
         js.append("        }\n");
         js.append("        if (showHudMsg && typeof showDisplayHud === 'function') {\n");
         js.append("          showDisplayHud('SCANNER LITE MODE: ' + (window.__scannerLiteMode ? 'ON' : 'OFF'), 1300);\n");
@@ -3696,7 +3705,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();\n");
         js.append("        liteLastClickMs = Date.now();\n");
         js.append("        if (navigator.vibrate) navigator.vibrate(35);\n");
-        js.append("        if (typeof toggleAppMenuPanel === 'function') toggleAppMenuPanel();\n");
+        js.append("        if (window.AndroidApp && window.AndroidApp.openToolsMenu) window.AndroidApp.openToolsMenu();\n");
         js.append("        return false;\n");
         js.append("      }, true);\n");
         js.append("    }\n");
@@ -4210,9 +4219,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        aBtn.innerHTML = '<span class=\"inline-led\" id=\"audio-inline-led\"></span> POWER';\n");
         js.append("        if (mBtn) {\n");
         js.append("          var muted = Boolean(window.__scannerMuted);\n");
-        js.append("          var duckTag = window.__simpleAutoDuckOn ? ' • DUCK' : '';\n");
         js.append("          mBtn.classList.toggle('active', muted);\n");
-        js.append("          mBtn.innerHTML = '<span class=\"inline-led\" id=\"disp-inline-led\"></span> ' + (muted ? 'MUTED' : 'MUTE') + duckTag;\n");
+        js.append("          mBtn.innerHTML = '<span class=\"inline-led\" id=\"disp-inline-led\"></span> ' + (muted ? 'MUTED' : 'MUTE');\n");
         js.append("        }\n");
         js.append("      }\n");
         js.append("      window.__syncPowerAndMuteUi = renderAudioLabel;\n");
@@ -4422,31 +4430,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      aBtn.addEventListener('pointerleave', function() { clearTimeout(aTimer); aTimer = null; });\n");
         js.append("      aBtn.addEventListener('pointercancel', function() { clearTimeout(aTimer); aTimer = null; });\n");
         js.append("      if (mBtn) {\n");
-        js.append("        var mTimer = null, mLong = false;\n");
-        js.append("        mBtn.addEventListener('pointerdown', function() {\n");
-        js.append("          clearTimeout(mTimer); mLong = false;\n");
-        js.append("          mTimer = setTimeout(function() {\n");
-        js.append("            mTimer = null; mLong = true; if (navigator.vibrate) navigator.vibrate(40);\n");
-        js.append("            if (window.AndroidApp && window.AndroidApp.toggleSimpleAutoDuck) {\n");
-        js.append("              window.__simpleAutoDuckOn = window.AndroidApp.toggleSimpleAutoDuck();\n");
-        js.append("            } else {\n");
-        js.append("              window.__simpleAutoDuckOn = !window.__simpleAutoDuckOn;\n");
-        js.append("            }\n");
-        js.append("            renderAudioLabel();\n");
-        js.append("            if (typeof showDisplayHud === 'function') {\n");
-        js.append("              showDisplayHud('RADIO AUTO-DUCK: ' + (window.__simpleAutoDuckOn ? 'ON' : 'OFF'), 1600);\n");
-        js.append("            }\n");
-        js.append("          }, 500);\n");
+        js.append("        mBtn.addEventListener('click', function() {\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("          window.__toggleScannerMute();\n");
         js.append("        });\n");
-        js.append("        mBtn.addEventListener('pointerup', function() {\n");
-        js.append("          var wasActive = mTimer !== null; clearTimeout(mTimer); mTimer = null;\n");
-        js.append("          if (wasActive && !mLong) {\n");
-        js.append("            if (navigator.vibrate) navigator.vibrate(20);\n");
-        js.append("            window.__toggleScannerMute();\n");
-        js.append("          }\n");
-        js.append("        });\n");
-        js.append("        mBtn.addEventListener('pointerleave', function() { clearTimeout(mTimer); mTimer = null; });\n");
-        js.append("        mBtn.addEventListener('pointercancel', function() { clearTimeout(mTimer); mTimer = null; });\n");
         js.append("      }\n");
         js.append("    }\n");
 
@@ -4486,8 +4473,8 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         js.append("      var exitBtn = document.createElement('button');\n");
         js.append("      exitBtn.id = 'btn-hardware-exit'; exitBtn.type = 'button';\n");
-        js.append("      exitBtn.title = 'Tap: Close / Power Off App';\n");
-        js.append("      exitBtn.innerHTML = '<div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">PWR</span>';\n");
+        js.append("      exitBtn.title = 'Tap: Clean Exit App | Hold: Minimize, JSON Backup & Tools';\n");
+        js.append("      exitBtn.innerHTML = '<div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">EXIT</span>';\n");
         js.append("      exitBtn.classList.add('active');\n");
         js.append("      ledsRight.appendChild(exitBtn);\n");
         js.append("      window.__syncPwrGlowState = function() {\n");
@@ -4514,14 +4501,24 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        setTimeout(function() { if (window.AndroidApp) window.AndroidApp.exitApp(); }, 720);\n");
         js.append("      };\n");
 
-        js.append("      exitBtn.addEventListener('click', function() {\n");
-        js.append("        if (navigator.vibrate) navigator.vibrate(25);\n");
-        js.append("        if (window.AndroidApp && window.AndroidApp.confirmPowerOff) {\n");
-        js.append("          window.AndroidApp.confirmPowerOff();\n");
-        js.append("        } else {\n");
+        js.append("      var exTimer = null, exLong = false;\n");
+        js.append("      exitBtn.addEventListener('pointerdown', function() {\n");
+        js.append("        clearTimeout(exTimer); exLong = false;\n");
+        js.append("        exTimer = setTimeout(function() {\n");
+        js.append("          exTimer = null; exLong = true;\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(35);\n");
+        js.append("          if (window.AndroidApp && window.AndroidApp.openToolsMenu) window.AndroidApp.openToolsMenu();\n");
+        js.append("        }, 500);\n");
+        js.append("      });\n");
+        js.append("      exitBtn.addEventListener('pointerup', function() {\n");
+        js.append("        var wasTap = exTimer !== null; clearTimeout(exTimer); exTimer = null;\n");
+        js.append("        if (wasTap && !exLong) {\n");
         js.append("          window.__performScannerPowerOff();\n");
         js.append("        }\n");
         js.append("      });\n");
+        js.append("      exitBtn.addEventListener('pointerleave', function() { clearTimeout(exTimer); exTimer = null; });\n");
+        js.append("      exitBtn.addEventListener('pointercancel', function() { clearTimeout(exTimer); exTimer = null; });\n");
+        js.append("      exitBtn.addEventListener('contextmenu', function(ev) { ev.preventDefault(); });\n");
         js.append("    }\n");
         js.append("    if (!window.__crossIpSynced && typeof applySkin === 'function' && window.__fsAlternatingSkinsHooked && document.getElementById('btn-voice-toggle') && document.getElementById('btn-scanner-dsp')) {\n");
         js.append("      window.__crossIpSynced = true;\n");
@@ -4629,6 +4626,8 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void showPresetsBackupMenu() {
         String[] options = new String[]{
+                "Minimize App (Keep Audio Running)",
+                "Connection Setup (Local / Tailscale URLs)",
                 "Bluetooth Earbuds & Lock-Screen Controls",
                 "Reconnect / Kick Audio Stream",
                 "Check for App Update (GitHub)",
@@ -4639,27 +4638,31 @@ public class MainActivity extends Activity implements SensorEventListener {
                 "Open Google Drive Archive Player (Offline / Direct)"
         };
         new AlertDialog.Builder(this)
-                .setTitle("App Tools, Controls & Backups")
+                .setTitle("App Tools, Minimize & Backups")
                 .setItems(options, (dialog, which) -> {
                     if (which == 0) {
-                        showBluetoothButtonConfigDialog();
+                        moveTaskToBack(true);
                     } else if (which == 1) {
-                        manualReconnectAudio();
+                        showSetupDialog(false);
                     } else if (which == 2) {
-                        checkForApkUpdate();
+                        showBluetoothButtonConfigDialog();
                     } else if (which == 3) {
+                        manualReconnectAudio();
+                    } else if (which == 4) {
+                        checkForApkUpdate();
+                    } else if (which == 5) {
                         saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), true);
                         if (webView != null) webView.evaluateJavascript("if(window.__exportAllProscanStorage)window.__exportAllProscanStorage(false);", null);
-                    } else if (which == 4) {
+                    } else if (which == 6) {
                         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                         intent.addCategory(Intent.CATEGORY_OPENABLE);
                         intent.setType("*/*");
                         startActivityForResult(intent, REQ_LOAD_JSON);
-                    } else if (which == 5) {
-                        showAlexaLampSetupDialog();
-                    } else if (which == 6) {
-                        openPlayerActivityMode("radio");
                     } else if (which == 7) {
+                        showAlexaLampSetupDialog();
+                    } else if (which == 8) {
+                        openPlayerActivityMode("radio");
+                    } else if (which == 9) {
                         openPlayerActivityMode("archive");
                     }
                 })
