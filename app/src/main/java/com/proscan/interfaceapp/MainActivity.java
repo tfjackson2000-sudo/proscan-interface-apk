@@ -2832,8 +2832,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         } catch (Exception ignored) {}
         try { if (tts != null) { tts.stop(); tts.shutdown(); } } catch (Exception ignored) {}
         stopPostRxPollLoop();
+        boolean shouldDisconnectTs = (usedTailscaleThisSession || "TAILSCALE".equals(getConnectionModeLabel())) && isVpnActive();
         try { if (webView != null) { webView.loadUrl("about:blank"); webView.stopLoading(); webView.destroy(); } } catch (Exception ignored) {}
-        boolean shouldDisconnectTs = (usedTailscaleThisSession || "TAILSCALE".equals(getConnectionRouteLabel())) && isVpnActive();
         if (shouldDisconnectTs) {
             sendTailscaleDisconnectBroadcast();
             mainHandler.postDelayed(() -> {
