@@ -3,6 +3,7 @@ package com.proscan.interfaceapp;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
@@ -12,6 +13,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -38,6 +41,7 @@ import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -47,14 +51,17 @@ import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -752,6 +759,15 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
     private FrameLayout rootContainer;
+    private LinearLayout connOverlay;
+    private TextView connStatusText;
+    private TextView connDetailText;
+    private ProgressBar connSpinner;
+    private LinearLayout connActionBox;
+    private Button connOpenTailscaleBtn;
+    private volatile boolean waitingForTailscaleReturn = false;
+    private volatile boolean isOfflineOverlayVisible = false;
+    private volatile int connectAttemptSeq = 0;
     private WebView webView;
     private SharedPreferences prefs;
     private AudioManager audioManager;
@@ -1466,6 +1482,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 FrameLayout.LayoutParams.MATCH_PARENT
         ));
 
+        buildConnectionOverlay(root);
         setContentView(root);
 
         try {
@@ -1474,7 +1491,17 @@ public class MainActivity extends Activity implements SensorEventListener {
                 networkCallback = new ConnectivityManager.NetworkCallback() {
                     @Override
                     public void onAvailable(Network network) {
-                        if (scannerAudioConnected || PriorityRadioEngine.isUserRequestedPlay()) {
+                        if (isOfflineOverlayVisible) {
+                            mainHandler.postDelayed(() -> {
+                                if (isOfflineOverlayVisible) {
+                                    String loc = prefs.getString("local_url", "");
+                                    String ts = prefs.getString("tailscale_url", "");
+                                    if (!loc.isEmpty() || !ts.isEmpty()) {
+                                        connectSmart(loc, ts);
+                                    }
+                                }
+                            }, 1000L);
+                        } else if (scannerAudioConnected || PriorityRadioEngine.isUserRequestedPlay()) {
                             mainHandler.postDelayed(() -> recoverAudioAfterInterruption("network_available"), 1800L);
                         }
                     }
@@ -2839,6 +2866,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (url != null && !url.startsWith("about:") && !url.startsWith("chrome-error:")) {
+                    hideConnectionOverlay();
+                }
                 injectEnhancements();
                 pollHistoryLogNatively();
                 checkConnectionHealthAsync(true);
@@ -2849,6 +2879,18 @@ public class MainActivity extends Activity implements SensorEventListener {
                             webView.evaluateJavascript("try{if(window.__setScannerAudioState)window.__setScannerAudioState(true);}catch(e){}", null);
                         }
                     }, 900L);
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request != null && request.isForMainFrame()) {
+                    mainHandler.post(() -> showConnectionOverlayOffline(
+                            "Could not reach ProScan server",
+                            "Away from home? Tap 'Open Tailscale & Connect' to switch VPN on — ProScan will connect automatically when you come back — or open Radio / Archive offline.",
+                            !prefs.getString("tailscale_url", "").isEmpty()
+                    ));
                 }
             }
 
@@ -4606,6 +4648,215 @@ public class MainActivity extends Activity implements SensorEventListener {
         builder.show();
     }
 
+    private Button makeOverlayButton(String label, int bgColor, int strokeColor, int textColor) {
+        Button btn = new Button(this);
+        btn.setText(label);
+        btn.setAllCaps(true);
+        btn.setTextColor(textColor);
+        btn.setTextSize(12.5f);
+        btn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        float d = getResources().getDisplayMetrics().density;
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(bgColor);
+        gd.setCornerRadius(8 * d);
+        gd.setStroke((int) Math.max(1, 1.5f * d), strokeColor);
+        btn.setBackground(gd);
+        int ph = (int) (14 * d);
+        int pv = (int) (11 * d);
+        btn.setPadding(ph, pv, ph, pv);
+        return btn;
+    }
+
+    private void buildConnectionOverlay(FrameLayout root) {
+        float d = getResources().getDisplayMetrics().density;
+        connOverlay = new LinearLayout(this);
+        connOverlay.setOrientation(LinearLayout.VERTICAL);
+        connOverlay.setGravity(Gravity.CENTER);
+        connOverlay.setBackgroundColor(Color.parseColor("#05070B"));
+        int pad = (int) (26 * d);
+        connOverlay.setPadding(pad, pad, pad, pad);
+        connOverlay.setClickable(true);
+        connOverlay.setFocusable(true);
+
+        TextView title = new TextView(this);
+        title.setText("PROSCAN // UBCD260DN");
+        title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        title.setTextSize(17f);
+        title.setTextColor(Color.parseColor("#38BDF8"));
+        title.setGravity(Gravity.CENTER);
+        connOverlay.addView(title);
+
+        connSpinner = new ProgressBar(this);
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams((int) (40 * d), (int) (40 * d));
+        spLp.topMargin = (int) (18 * d);
+        connOverlay.addView(connSpinner, spLp);
+
+        connStatusText = new TextView(this);
+        connStatusText.setText("Checking connection...");
+        connStatusText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        connStatusText.setTextSize(13.5f);
+        connStatusText.setTextColor(Color.parseColor("#F1F5F9"));
+        connStatusText.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = (int) (14 * d);
+        connOverlay.addView(connStatusText, stLp);
+
+        connDetailText = new TextView(this);
+        connDetailText.setText("");
+        connDetailText.setTypeface(Typeface.SANS_SERIF, Typeface.NORMAL);
+        connDetailText.setTextSize(12.5f);
+        connDetailText.setTextColor(Color.parseColor("#94A3B8"));
+        connDetailText.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dtLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dtLp.topMargin = (int) (8 * d);
+        connOverlay.addView(connDetailText, dtLp);
+
+        connActionBox = new LinearLayout(this);
+        connActionBox.setOrientation(LinearLayout.VERTICAL);
+        connActionBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        connActionBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        abLp.topMargin = (int) (22 * d);
+        connOverlay.addView(connActionBox, abLp);
+
+        connOpenTailscaleBtn = makeOverlayButton("OPEN TAILSCALE & CONNECT", Color.parseColor("#0369A1"), Color.parseColor("#38BDF8"), Color.WHITE);
+        connOpenTailscaleBtn.setOnClickListener(v -> openTailscaleAppForConnect());
+        LinearLayout.LayoutParams fullBtnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fullBtnLp.bottomMargin = (int) (10 * d);
+        connActionBox.addView(connOpenTailscaleBtn, fullBtnLp);
+
+        Button retryBtn = makeOverlayButton("RETRY CONNECTION", Color.parseColor("#111827"), Color.parseColor("#475569"), Color.parseColor("#E2E8F0"));
+        retryBtn.setOnClickListener(v -> {
+            String loc = prefs.getString("local_url", "");
+            String ts = prefs.getString("tailscale_url", "");
+            connectSmart(loc, ts);
+        });
+        LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        retryLp.bottomMargin = (int) (10 * d);
+        connActionBox.addView(retryBtn, retryLp);
+
+        LinearLayout offlineRow = new LinearLayout(this);
+        offlineRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = (int) (10 * d);
+
+        Button radBtn = makeOverlayButton("OPEN RADIO", Color.parseColor("#0F172A"), Color.parseColor("#22C55E"), Color.parseColor("#86EFAC"));
+        radBtn.setOnClickListener(v -> openPlayerActivityMode("radio"));
+        LinearLayout.LayoutParams halfL = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        halfL.rightMargin = (int) (5 * d);
+        offlineRow.addView(radBtn, halfL);
+
+        Button arcBtn = makeOverlayButton("OPEN ARCHIVE", Color.parseColor("#0F172A"), Color.parseColor("#F59E0B"), Color.parseColor("#FDE68A"));
+        arcBtn.setOnClickListener(v -> openPlayerActivityMode("archive"));
+        LinearLayout.LayoutParams halfR = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        halfR.leftMargin = (int) (5 * d);
+        offlineRow.addView(arcBtn, halfR);
+        connActionBox.addView(offlineRow, rowLp);
+
+        Button setupBtn = makeOverlayButton("CONNECTION SETUP", Color.parseColor("#0B0F17"), Color.parseColor("#334155"), Color.parseColor("#94A3B8"));
+        setupBtn.setOnClickListener(v -> showSetupDialog(false));
+        connActionBox.addView(setupBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        root.addView(connOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+    }
+
+    private void showConnectionOverlayProgress(final String status, final String detail) {
+        mainHandler.post(() -> {
+            if (connOverlay == null) return;
+            isOfflineOverlayVisible = false;
+            connOverlay.setVisibility(View.VISIBLE);
+            connOverlay.bringToFront();
+            if (connSpinner != null) connSpinner.setVisibility(View.VISIBLE);
+            if (connStatusText != null) connStatusText.setText(status != null ? status : "Connecting...");
+            if (connDetailText != null) {
+                connDetailText.setText(detail != null ? detail : "");
+                connDetailText.setVisibility((detail != null && !detail.isEmpty()) ? View.VISIBLE : View.GONE);
+            }
+            if (connActionBox != null) connActionBox.setVisibility(View.GONE);
+        });
+    }
+
+    private void showConnectionOverlayOffline(final String status, final String detail, final boolean showTailscaleBtn) {
+        mainHandler.post(() -> {
+            if (connOverlay == null) return;
+            isOfflineOverlayVisible = true;
+            connOverlay.setVisibility(View.VISIBLE);
+            connOverlay.bringToFront();
+            if (connSpinner != null) connSpinner.setVisibility(View.GONE);
+            if (connStatusText != null) connStatusText.setText(status != null ? status : "Scanner Offline");
+            if (connDetailText != null) {
+                connDetailText.setText(detail != null ? detail : "");
+                connDetailText.setVisibility(View.VISIBLE);
+            }
+            if (connOpenTailscaleBtn != null) {
+                connOpenTailscaleBtn.setVisibility(showTailscaleBtn ? View.VISIBLE : View.GONE);
+            }
+            if (connActionBox != null) connActionBox.setVisibility(View.VISIBLE);
+        });
+    }
+
+    private void hideConnectionOverlay() {
+        mainHandler.post(() -> {
+            isOfflineOverlayVisible = false;
+            waitingForTailscaleReturn = false;
+            if (connOverlay != null) connOverlay.setVisibility(View.GONE);
+        });
+    }
+
+    private boolean isVpnActive() {
+        try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    for (Network net : cm.getAllNetworks()) {
+                        NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                        if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private boolean sendTailscaleConnectBroadcast() {
+        try {
+            Intent i = new Intent("com.tailscale.ipn.CONNECT_VPN");
+            i.setComponent(new ComponentName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver"));
+            i.setPackage("com.tailscale.ipn");
+            sendBroadcast(i);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void openTailscaleAppForConnect() {
+        waitingForTailscaleReturn = true;
+        sendTailscaleConnectBroadcast();
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage("com.tailscale.ipn");
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(launch);
+                Toast.makeText(this, "Turn Tailscale ON, then switch back to ProScan", Toast.LENGTH_LONG).show();
+                return;
+            }
+        } catch (Exception ignored) {}
+        Toast.makeText(this, "Tailscale app not found — please install or enable Tailscale", Toast.LENGTH_LONG).show();
+    }
+
     private Network findActiveWifiNetwork() {
         try {
             if (Build.VERSION.SDK_INT >= 23) {
@@ -4623,46 +4874,89 @@ public class MainActivity extends Activity implements SensorEventListener {
         return null;
     }
 
-    private void connectSmart(String localUrl, String tailscaleUrl) {
-        if (!localUrl.isEmpty() && tailscaleUrl.isEmpty()) { activeServerUrl = localUrl; webView.loadUrl(localUrl); return; }
-        if (localUrl.isEmpty() && !tailscaleUrl.isEmpty()) { activeServerUrl = tailscaleUrl; webView.loadUrl(tailscaleUrl); return; }
-        Toast.makeText(this, "Checking Local Wi-Fi...", Toast.LENGTH_SHORT).show();
+    private void connectSmart(final String localUrl, final String tailscaleUrl) {
+        final int myAttempt = ++connectAttemptSeq;
+        if (!localUrl.isEmpty() && tailscaleUrl.isEmpty()) {
+            showConnectionOverlayProgress("Connecting via Local Wi-Fi...", localUrl);
+            activeServerUrl = localUrl;
+            webView.loadUrl(localUrl);
+            return;
+        }
+        if (localUrl.isEmpty() && !tailscaleUrl.isEmpty()) {
+            showConnectionOverlayProgress("Checking Tailscale...", tailscaleUrl);
+        } else {
+            showConnectionOverlayProgress("Checking Local Wi-Fi...", "Will switch to Tailscale automatically if away from home");
+        }
+
         executor.execute(() -> {
+            if (myAttempt != connectAttemptSeq) return;
             Network wifiNet = findActiveWifiNetwork();
-            boolean localReachable = isUrlReachable(localUrl, 2400, wifiNet);
-            if (!localReachable && wifiNet != null) {
-                localReachable = isUrlReachable(localUrl, 2400, wifiNet);
-            }
-            if (localReachable) {
-                mainHandler.post(() -> {
-                    activeServerUrl = localUrl;
-                    Toast.makeText(this, "Connected via Local Wi-Fi", Toast.LENGTH_SHORT).show();
-                    webView.loadUrl(localUrl);
-                });
-            } else {
-                boolean tsReachable = isUrlReachable(tailscaleUrl, 2800, null);
-                mainHandler.post(() -> {
-                    if (tsReachable) {
-                        activeServerUrl = tailscaleUrl;
-                        Toast.makeText(this, "Connected via Tailscale", Toast.LENGTH_SHORT).show();
-                        webView.loadUrl(tailscaleUrl);
-                    } else if (wifiNet != null && !localUrl.isEmpty()) {
+
+            // 1. Only probe Local LAN IP when actually on Wi-Fi (saves ~5s on 4G/5G mobile data!)
+            if (wifiNet != null && !localUrl.isEmpty()) {
+                showConnectionOverlayProgress("Checking Local Wi-Fi...", localUrl);
+                if (isUrlReachable(localUrl, 1500, wifiNet)) {
+                    if (myAttempt != connectAttemptSeq) return;
+                    mainHandler.post(() -> {
                         activeServerUrl = localUrl;
-                        Toast.makeText(this, "Loading Local Wi-Fi...", Toast.LENGTH_SHORT).show();
+                        showConnectionOverlayProgress("Connected via Local Wi-Fi", "Loading scanner interface...");
                         webView.loadUrl(localUrl);
-                    } else {
-                        activeServerUrl = tailscaleUrl;
-                        Toast.makeText(this, "Scanner offline (Check Wi-Fi / Tailscale)", Toast.LENGTH_LONG).show();
-                        webView.loadUrl(tailscaleUrl);
-                        new AlertDialog.Builder(MainActivity.this)
-                                .setTitle("Scanner Server Unreachable")
-                                .setMessage("Could not reach Local Wi-Fi or Tailscale. Would you like to open Broadcast Radio or Archive Player instead?")
-                                .setPositiveButton("Open Radio", (d, w) -> openPlayerActivityMode("radio"))
-                                .setNeutralButton("Open Archive", (d, w) -> openPlayerActivityMode("archive"))
-                                .setNegativeButton("Retry / Setup", (d, w) -> showSetupDialog(false))
-                                .show();
+                    });
+                    return;
+                }
+            }
+
+            // 2. Local failed or on mobile data -> try Tailscale (auto-starting VPN if currently OFF!)
+            if (!tailscaleUrl.isEmpty()) {
+                boolean vpnAlreadyOn = isVpnActive();
+                if (vpnAlreadyOn) {
+                    showConnectionOverlayProgress("Connecting via Tailscale...", tailscaleUrl);
+                    if (isUrlReachable(tailscaleUrl, 2400, null)) {
+                        if (myAttempt != connectAttemptSeq) return;
+                        mainHandler.post(() -> {
+                            activeServerUrl = tailscaleUrl;
+                            showConnectionOverlayProgress("Connected via Tailscale", "Loading scanner interface...");
+                            webView.loadUrl(tailscaleUrl);
+                        });
+                        return;
                     }
-                });
+                } else {
+                    showConnectionOverlayProgress("Starting Tailscale VPN...", "Away from home — sending connect signal to Tailscale");
+                    sendTailscaleConnectBroadcast();
+                    long deadline = System.currentTimeMillis() + 6500L;
+                    while (System.currentTimeMillis() < deadline) {
+                        if (myAttempt != connectAttemptSeq) return;
+                        try { Thread.sleep(750L); } catch (InterruptedException ignored) { break; }
+                        if (isVpnActive()) {
+                            showConnectionOverlayProgress("Tailscale Active — Connecting...", tailscaleUrl);
+                            if (isUrlReachable(tailscaleUrl, 2200, null)) {
+                                if (myAttempt != connectAttemptSeq) return;
+                                mainHandler.post(() -> {
+                                    activeServerUrl = tailscaleUrl;
+                                    showConnectionOverlayProgress("Connected via Tailscale", "Loading scanner interface...");
+                                    webView.loadUrl(tailscaleUrl);
+                                });
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (myAttempt != connectAttemptSeq) return;
+            boolean vpnNow = isVpnActive();
+            if (!tailscaleUrl.isEmpty() && !vpnNow) {
+                showConnectionOverlayOffline(
+                        "Tailscale VPN Not Active",
+                        "Away from home and Tailscale did not start in the background.\n\nTap 'Open Tailscale & Connect' below — ProScan will automatically connect as soon as you switch back — or open Radio / Archive offline.",
+                        true
+                );
+            } else {
+                showConnectionOverlayOffline(
+                        "Scanner Server Unreachable",
+                        "Could not reach ProScan on Local Wi-Fi or Tailscale.\nCheck that your PC & ProScan Web Server are running, or open Radio / Archive offline.",
+                        !tailscaleUrl.isEmpty()
+                );
             }
         });
     }
@@ -4730,6 +5024,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                 sensorManager.registerListener(this, tiltSensor, SensorManager.SENSOR_DELAY_GAME);
             }
         } catch (Exception ignored) {}
+        if (waitingForTailscaleReturn || (isOfflineOverlayVisible && isVpnActive())) {
+            waitingForTailscaleReturn = false;
+            String loc = prefs.getString("local_url", "");
+            String ts = prefs.getString("tailscale_url", "");
+            if (!loc.isEmpty() || !ts.isEmpty()) {
+                connectSmart(loc, ts);
+            }
+        }
         if (webView != null) {
             webView.onResume();
             webView.resumeTimers();
