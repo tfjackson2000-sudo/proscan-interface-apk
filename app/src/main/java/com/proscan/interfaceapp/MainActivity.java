@@ -2,6 +2,7 @@ package com.proscan.interfaceapp;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.ContentUris;
@@ -11,10 +12,13 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -4624,94 +4628,450 @@ public class MainActivity extends Activity implements SensorEventListener {
         return u;
     }
 
-    private void showPresetsBackupMenu() {
-        String[] options = new String[]{
-                "Minimize App (Keep Audio Running)",
-                "Connection Setup (Local / Tailscale URLs)",
-                "Bluetooth Earbuds & Lock-Screen Controls",
-                "Reconnect / Kick Audio Stream",
-                "Check for App Update (GitHub)",
-                "Save Backup to Downloads (proscan_presets_backup.json)",
-                "Load Backup File from Downloads",
-                "Bedroom Lights Alexa Routine Setup",
-                "Open Broadcast Radio Tuner (Offline / Direct)",
-                "Open Google Drive Archive Player (Offline / Direct)"
+    private String resolveActiveSkinBaseId() {
+        String sid = prefs != null ? prefs.getString("last_skin_id", "") : "";
+        if (sid == null || sid.trim().isEmpty()) {
+            try {
+                String sharedRaw = prefs != null ? prefs.getString("shared_web_storage", "{}") : "{}";
+                JSONObject shared = new JSONObject(sharedRaw);
+                String llRaw = shared.optString("proscan_last_look_v1", "");
+                if (!llRaw.isEmpty()) {
+                    JSONObject ll = new JSONObject(llRaw);
+                    sid = ll.optString("skin", "");
+                }
+            } catch (Exception ignored) {}
+        }
+        if (sid == null) sid = "";
+        sid = sid.trim().toLowerCase(Locale.US);
+        if (sid.startsWith("fs-")) sid = sid.substring(3);
+        return sid;
+    }
+
+    /**
+     * Returns [0:panelTop, 1:panelBot, 2:panelBorder, 3:btnTop, 4:btnBot, 5:btnBorder,
+     *          6:titleColor, 7:subColor, 8:accentColor, 9:inputBg, 10:rippleColor]
+     */
+    private int[] getActiveSkinPalette(String baseId) {
+        if ("pure-black".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#08090C"), Color.parseColor("#000000"), Color.parseColor("#38FFFFFF"),
+                    Color.parseColor("#181B22"), Color.parseColor("#08090C"), Color.parseColor("#38FFFFFF"),
+                    Color.parseColor("#F1F5F9"), Color.parseColor("#94A3B8"), Color.parseColor("#38BDF8"),
+                    Color.parseColor("#0C0E13"), Color.parseColor("#3338BDF8")
+            };
+        } else if ("shiny-black".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#181C24"), Color.parseColor("#020305"), Color.parseColor("#66FFFFFF"),
+                    Color.parseColor("#262B36"), Color.parseColor("#0B0D12"), Color.parseColor("#59FFFFFF"),
+                    Color.parseColor("#FFFFFF"), Color.parseColor("#CBD5E1"), Color.parseColor("#38BDF8"),
+                    Color.parseColor("#0E1117"), Color.parseColor("#4038BDF8")
+            };
+        } else if ("matte-black".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#111318"), Color.parseColor("#07080A"), Color.parseColor("#2BFFFFFF"),
+                    Color.parseColor("#1E2128"), Color.parseColor("#121418"), Color.parseColor("#2BFFFFFF"),
+                    Color.parseColor("#E2E8F0"), Color.parseColor("#94A3B8"), Color.parseColor("#38BDF8"),
+                    Color.parseColor("#0D0F13"), Color.parseColor("#3338BDF8")
+            };
+        } else if ("gunmetal-ice".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#111827"), Color.parseColor("#030712"), Color.parseColor("#8038BDF8"),
+                    Color.parseColor("#1E293B"), Color.parseColor("#0F172A"), Color.parseColor("#6638BDF8"),
+                    Color.parseColor("#E0F2FE"), Color.parseColor("#93C5FD"), Color.parseColor("#38BDF8"),
+                    Color.parseColor("#0B1220"), Color.parseColor("#4038BDF8")
+            };
+        } else if ("tron".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#0B2A32"), Color.parseColor("#030C0F"), Color.parseColor("#FF00FFFF"),
+                    Color.parseColor("#103C47"), Color.parseColor("#061A20"), Color.parseColor("#B300FFFF"),
+                    Color.parseColor("#E0FFFF"), Color.parseColor("#67E8F9"), Color.parseColor("#00FFFF"),
+                    Color.parseColor("#041418"), Color.parseColor("#4000FFFF")
+            };
+        } else if ("neongreen".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#102E0C"), Color.parseColor("#040B03"), Color.parseColor("#FF39FF14"),
+                    Color.parseColor("#184212"), Color.parseColor("#0A1F07"), Color.parseColor("#B339FF14"),
+                    Color.parseColor("#DCFFCE"), Color.parseColor("#86EFAC"), Color.parseColor("#39FF14"),
+                    Color.parseColor("#061404"), Color.parseColor("#4039FF14")
+            };
+        } else if ("amber".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#2E2005"), Color.parseColor("#0C0801"), Color.parseColor("#FFFFB000"),
+                    Color.parseColor("#422F08"), Color.parseColor("#1D1403"), Color.parseColor("#B3FFB000"),
+                    Color.parseColor("#FEF3C7"), Color.parseColor("#FCD34D"), Color.parseColor("#FFB000"),
+                    Color.parseColor("#160F02"), Color.parseColor("#40FFB000")
+            };
+        } else if ("whiteline".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#202328"), Color.parseColor("#090A0C"), Color.parseColor("#B3FFFFFF"),
+                    Color.parseColor("#2E3238"), Color.parseColor("#14161A"), Color.parseColor("#99FFFFFF"),
+                    Color.parseColor("#FFFFFF"), Color.parseColor("#CBD5E1"), Color.parseColor("#38BDF8"),
+                    Color.parseColor("#101216"), Color.parseColor("#38FFFFFF")
+            };
+        } else if ("red".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#2B0D11"), Color.parseColor("#110406"), Color.parseColor("#99EF4444"),
+                    Color.parseColor("#3F141A"), Color.parseColor("#1E080B"), Color.parseColor("#80EF4444"),
+                    Color.parseColor("#FEE2E2"), Color.parseColor("#FCA5A5"), Color.parseColor("#F87171"),
+                    Color.parseColor("#190609"), Color.parseColor("#40EF4444")
+            };
+        } else if ("blue".equals(baseId) || "nokia".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#102040"), Color.parseColor("#060D1D"), Color.parseColor("#8060A5FA"),
+                    Color.parseColor("#182E59"), Color.parseColor("#0D1B36"), Color.parseColor("#6660A5FA"),
+                    Color.parseColor("#EFF6FF"), Color.parseColor("#93C5FD"), Color.parseColor("#60A5FA"),
+                    Color.parseColor("#09142A"), Color.parseColor("#4060A5FA")
+            };
+        } else if ("armycamo".equals(baseId) || "milspec".equals(baseId) || "green".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#1B2618"), Color.parseColor("#0B1109"), Color.parseColor("#8084CC16"),
+                    Color.parseColor("#273723"), Color.parseColor("#141E12"), Color.parseColor("#6684CC16"),
+                    Color.parseColor("#ECFCCB"), Color.parseColor("#BEF264"), Color.parseColor("#84CC16"),
+                    Color.parseColor("#10180E"), Color.parseColor("#4084CC16")
+            };
+        } else if ("desertcamo".equals(baseId) || "wood".equals(baseId) || "copper".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#2B2015"), Color.parseColor("#120D08"), Color.parseColor("#80F59E0B"),
+                    Color.parseColor("#3E2E1E"), Color.parseColor("#20170F"), Color.parseColor("#66F59E0B"),
+                    Color.parseColor("#FEF3C7"), Color.parseColor("#FCD34D"), Color.parseColor("#F59E0B"),
+                    Color.parseColor("#1A130C"), Color.parseColor("#40F59E0B")
+            };
+        } else if ("yellow".equals(baseId) || "neublackyellow".equals(baseId)) {
+            return new int[]{
+                    Color.parseColor("#1C1A10"), Color.parseColor("#09090B"), Color.parseColor("#99FACC15"),
+                    Color.parseColor("#2A2616"), Color.parseColor("#14130D"), Color.parseColor("#80FACC15"),
+                    Color.parseColor("#FEF9C3"), Color.parseColor("#FDE047"), Color.parseColor("#FACC15"),
+                    Color.parseColor("#11100A"), Color.parseColor("#40FACC15")
+            };
+        }
+        return new int[]{
+                Color.parseColor("#161A22"), Color.parseColor("#080A0E"), Color.parseColor("#4D94A3B8"),
+                Color.parseColor("#222834"), Color.parseColor("#11151C"), Color.parseColor("#4594A3B8"),
+                Color.parseColor("#F1F5F9"), Color.parseColor("#94A3B8"), Color.parseColor("#38BDF8"),
+                Color.parseColor("#0D1016"), Color.parseColor("#3338BDF8")
         };
-        new AlertDialog.Builder(this)
-                .setTitle("App Tools, Minimize & Backups")
-                .setItems(options, (dialog, which) -> {
-                    if (which == 0) {
-                        moveTaskToBack(true);
-                    } else if (which == 1) {
-                        showSetupDialog(false);
-                    } else if (which == 2) {
-                        showBluetoothButtonConfigDialog();
-                    } else if (which == 3) {
-                        manualReconnectAudio();
-                    } else if (which == 4) {
-                        checkForApkUpdate();
-                    } else if (which == 5) {
-                        saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), true);
-                        if (webView != null) webView.evaluateJavascript("if(window.__exportAllProscanStorage)window.__exportAllProscanStorage(false);", null);
-                    } else if (which == 6) {
-                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                        intent.addCategory(Intent.CATEGORY_OPENABLE);
-                        intent.setType("*/*");
-                        startActivityForResult(intent, REQ_LOAD_JSON);
-                    } else if (which == 7) {
-                        showAlexaLampSetupDialog();
-                    } else if (which == 8) {
-                        openPlayerActivityMode("radio");
-                    } else if (which == 9) {
-                        openPlayerActivityMode("archive");
-                    }
-                })
-                .setNegativeButton("Back", null)
-                .show();
+    }
+
+    private LinearLayout createThemedTile(String title, String subtitle, int[] pal, View.OnClickListener onClick) {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        int padH = (int) (11 * d);
+        int padV = (int) (11 * d);
+        tile.setPadding(padH, padV, padH, padV);
+        tile.setMinimumHeight((int) (60 * d));
+        tile.setClickable(true);
+        tile.setFocusable(true);
+
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{pal[3], pal[4]});
+        bg.setCornerRadius(10 * d);
+        bg.setStroke((int) Math.max(1, 1.2f * d), pal[5]);
+        if (Build.VERSION.SDK_INT >= 21) {
+            tile.setBackground(new RippleDrawable(ColorStateList.valueOf(pal[10]), bg, null));
+            tile.setElevation(2 * d);
+        } else {
+            tile.setBackground(bg);
+        }
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(pal[6]);
+        tvTitle.setTextSize(11.5f);
+        tvTitle.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        if (Build.VERSION.SDK_INT >= 21) tvTitle.setLetterSpacing(0.04f);
+        tvTitle.setSingleLine(true);
+        tile.addView(tvTitle);
+
+        TextView tvSub = new TextView(this);
+        tvSub.setText(subtitle);
+        tvSub.setTextColor(pal[7]);
+        tvSub.setTextSize(9.5f);
+        tvSub.setTypeface(Typeface.SANS_SERIF, Typeface.NORMAL);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = (int) (3 * d);
+        tile.addView(tvSub, subLp);
+
+        tile.setOnClickListener(onClick);
+        return tile;
+    }
+
+    private Button createThemedActionButton(String label, int bgTop, int bgBot, int borderColor, int textColor, int rippleColor) {
+        float d = getResources().getDisplayMetrics().density;
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(true);
+        b.setTextColor(textColor);
+        b.setTextSize(11.5f);
+        b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        if (Build.VERSION.SDK_INT >= 21) b.setLetterSpacing(0.06f);
+        b.setMinimumHeight((int) (42 * d));
+        b.setMinHeight((int) (42 * d));
+        b.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+        GradientDrawable gd = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{bgTop, bgBot});
+        gd.setCornerRadius(9 * d);
+        gd.setStroke((int) Math.max(1, 1.2f * d), borderColor);
+        if (Build.VERSION.SDK_INT >= 21) {
+            b.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), gd, null));
+            b.setStateListAnimator(null);
+        } else {
+            b.setBackground(gd);
+        }
+        return b;
+    }
+
+    private Dialog createThemedModalDialog(LinearLayout contentCard, boolean cancelable) {
+        float d = getResources().getDisplayMetrics().density;
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(cancelable);
+        dialog.setCanceledOnTouchOutside(cancelable);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(false);
+        sv.addView(contentCard);
+        dialog.setContentView(sv);
+
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams lp = win.getAttributes();
+            lp.dimAmount = 0.74f;
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            lp.width = Math.min((int) (screenW * 0.92f), (int) (420 * d));
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            win.setAttributes(lp);
+        }
+        return dialog;
+    }
+
+    private LinearLayout createThemedCardShell(String headerTitle, String badgeText, int[] pal) {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (14 * d);
+        card.setPadding(pad, pad, pad, pad);
+
+        GradientDrawable cardBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{pal[0], pal[1]});
+        cardBg.setCornerRadius(16 * d);
+        cardBg.setStroke((int) Math.max(2, 1.5f * d), pal[2]);
+        card.setBackground(cardBg);
+
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView hTitle = new TextView(this);
+        hTitle.setText(headerTitle);
+        hTitle.setTextColor(pal[8]);
+        hTitle.setTextSize(12.5f);
+        hTitle.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        if (Build.VERSION.SDK_INT >= 21) hTitle.setLetterSpacing(0.08f);
+        headerRow.addView(hTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (badgeText != null && !badgeText.isEmpty()) {
+            TextView badge = new TextView(this);
+            badge.setText(badgeText.toUpperCase(Locale.US));
+            badge.setTextColor(pal[7]);
+            badge.setTextSize(9f);
+            badge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            badge.setPadding((int) (7 * d), (int) (3 * d), (int) (7 * d), (int) (3 * d));
+            GradientDrawable bdg = new GradientDrawable();
+            bdg.setColor(pal[9]);
+            bdg.setCornerRadius(6 * d);
+            bdg.setStroke((int) Math.max(1, 1 * d), pal[5]);
+            badge.setBackground(bdg);
+            headerRow.addView(badge);
+        }
+        card.addView(headerRow);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(pal[5]);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) Math.max(1, 1 * d));
+        divLp.topMargin = (int) (10 * d);
+        divLp.bottomMargin = (int) (12 * d);
+        card.addView(divider, divLp);
+
+        return card;
+    }
+
+    private void showPresetsBackupMenu() {
+        final String skinBase = resolveActiveSkinBaseId();
+        final int[] pal = getActiveSkinPalette(skinBase);
+        final float d = getResources().getDisplayMetrics().density;
+        final String badge = skinBase.isEmpty() ? "TOOLS" : skinBase.replace('-', ' ');
+
+        LinearLayout card = createThemedCardShell("APP TOOLS & BACKUPS", badge, pal);
+        final Dialog dialog = createThemedModalDialog(card, true);
+
+        String[][] items = new String[][]{
+                {"MINIMIZE APP", "Keep audio running"},
+                {"RECONNECT", "Refresh live stream"},
+                {"EARBUDS & LOCK", "FreeBuds & lock screen"},
+                {"CHECK UPDATE", "Latest GitHub APK"},
+                {"SAVE BACKUP", "Export JSON presets"},
+                {"LOAD BACKUP", "Restore JSON file"},
+                {"SERVER URLS", "Wi-Fi & Tailscale"},
+                {"ALEXA LIGHTS", "Bedroom lamp setup"}
+        };
+
+        View.OnClickListener[] actions = new View.OnClickListener[]{
+                v -> { dialog.dismiss(); moveTaskToBack(true); },
+                v -> { dialog.dismiss(); manualReconnectAudio(); },
+                v -> { dialog.dismiss(); showBluetoothButtonConfigDialog(); },
+                v -> { dialog.dismiss(); checkForApkUpdate(); },
+                v -> {
+                    dialog.dismiss();
+                    saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), true);
+                    if (webView != null) webView.evaluateJavascript("if(window.__exportAllProscanStorage)window.__exportAllProscanStorage(false);", null);
+                },
+                v -> {
+                    dialog.dismiss();
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    startActivityForResult(intent, REQ_LOAD_JSON);
+                },
+                v -> { dialog.dismiss(); showSetupDialog(false); },
+                v -> { dialog.dismiss(); showAlexaLampSetupDialog(); }
+        };
+
+        int gap = (int) (8 * d);
+        for (int i = 0; i < items.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout leftTile = createThemedTile(items[i][0], items[i][1], pal, actions[i]);
+            LinearLayout.LayoutParams lpL = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lpL.rightMargin = gap / 2;
+            row.addView(leftTile, lpL);
+
+            if (i + 1 < items.length) {
+                LinearLayout rightTile = createThemedTile(items[i + 1][0], items[i + 1][1], pal, actions[i + 1]);
+                LinearLayout.LayoutParams lpR = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                lpR.leftMargin = gap / 2;
+                row.addView(rightTile, lpR);
+            }
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = gap;
+            card.addView(row, rowLp);
+        }
+
+        Button closeBtn = createThemedActionButton("CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        closeLp.topMargin = (int) (4 * d);
+        card.addView(closeBtn, closeLp);
+
+        dialog.show();
     }
 
     private void showSetupDialog(boolean isFirstRun) {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        layout.setPadding(pad, pad, pad, pad);
+        final String skinBase = resolveActiveSkinBaseId();
+        final int[] pal = getActiveSkinPalette(skinBase);
+        final float d = getResources().getDisplayMetrics().density;
+
+        LinearLayout card = createThemedCardShell("CONNECTION SETUP", "NETWORK", pal);
+        final Dialog dialog = createThemedModalDialog(card, !isFirstRun);
 
         TextView label1 = new TextView(this);
-        label1.setText("Local Wi-Fi URL (e.g. 192.168.1.31:5000):");
-        layout.addView(label1);
+        label1.setText("LOCAL WI-FI URL");
+        label1.setTextColor(pal[7]);
+        label1.setTextSize(10f);
+        label1.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        card.addView(label1);
+
         EditText localInput = new EditText(this);
         localInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         localInput.setHint("http://192.168.1.31:5000");
+        localInput.setHintTextColor(pal[7]);
+        localInput.setTextColor(pal[6]);
+        localInput.setTextSize(13f);
+        localInput.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+        localInput.setSingleLine(true);
+        localInput.setPadding((int) (12 * d), (int) (10 * d), (int) (12 * d), (int) (10 * d));
+        GradientDrawable inBg1 = new GradientDrawable();
+        inBg1.setColor(pal[9]);
+        inBg1.setCornerRadius(8 * d);
+        inBg1.setStroke((int) Math.max(1, 1.2f * d), pal[5]);
+        localInput.setBackground(inBg1);
         localInput.setText(prefs.getString("local_url", ""));
-        layout.addView(localInput);
+        LinearLayout.LayoutParams inLp1 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        inLp1.topMargin = (int) (5 * d);
+        inLp1.bottomMargin = (int) (12 * d);
+        card.addView(localInput, inLp1);
 
         TextView label2 = new TextView(this);
-        label2.setText("\nTailscale URL (e.g. 100.85.223.120:5000):");
-        layout.addView(label2);
+        label2.setText("TAILSCALE URL");
+        label2.setTextColor(pal[7]);
+        label2.setTextSize(10f);
+        label2.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        card.addView(label2);
+
         EditText tsInput = new EditText(this);
         tsInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         tsInput.setHint("http://100.85.223.120:5000");
+        tsInput.setHintTextColor(pal[7]);
+        tsInput.setTextColor(pal[6]);
+        tsInput.setTextSize(13f);
+        tsInput.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+        tsInput.setSingleLine(true);
+        tsInput.setPadding((int) (12 * d), (int) (10 * d), (int) (12 * d), (int) (10 * d));
+        GradientDrawable inBg2 = new GradientDrawable();
+        inBg2.setColor(pal[9]);
+        inBg2.setCornerRadius(8 * d);
+        inBg2.setStroke((int) Math.max(1, 1.2f * d), pal[5]);
+        tsInput.setBackground(inBg2);
         tsInput.setText(prefs.getString("tailscale_url", ""));
-        layout.addView(tsInput);
+        LinearLayout.LayoutParams inLp2 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        inLp2.topMargin = (int) (5 * d);
+        inLp2.bottomMargin = (int) (14 * d);
+        card.addView(tsInput, inLp2);
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("ProScan Connection Setup");
-        builder.setView(layout);
-        builder.setCancelable(!isFirstRun);
-        builder.setPositiveButton("Save & Connect", (dialog, which) -> {
+        Button saveBtn = createThemedActionButton("SAVE & CONNECT", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        saveBtn.setOnClickListener(v -> {
             String loc = normalizeUrl(localInput.getText().toString());
             String ts = normalizeUrl(tsInput.getText().toString());
             if (loc.isEmpty() && ts.isEmpty()) {
                 Toast.makeText(this, "Please enter at least one URL", Toast.LENGTH_LONG).show();
-                showSetupDialog(true);
                 return;
             }
+            dialog.dismiss();
             prefs.edit().putString("local_url", loc).putString("tailscale_url", ts).apply();
             connectSmart(loc, ts);
         });
-        builder.setNeutralButton("JSON / Radio", (dialog, which) -> showPresetsBackupMenu());
-        if (!isFirstRun) builder.setNegativeButton("Cancel", null);
-        builder.show();
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        saveLp.bottomMargin = (int) (8 * d);
+        card.addView(saveBtn, saveLp);
+
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button toolsBtn = createThemedActionButton("TOOLS & JSON", pal[3], pal[4], pal[5], pal[6], pal[10]);
+        toolsBtn.setOnClickListener(v -> { dialog.dismiss(); showPresetsBackupMenu(); });
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (!isFirstRun) tLp.rightMargin = (int) (4 * d);
+        bottomRow.addView(toolsBtn, tLp);
+
+        if (!isFirstRun) {
+            Button cancelBtn = createThemedActionButton("CANCEL", pal[3], pal[4], pal[5], pal[7], pal[10]);
+            cancelBtn.setOnClickListener(v -> dialog.dismiss());
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            cLp.leftMargin = (int) (4 * d);
+            bottomRow.addView(cancelBtn, cLp);
+        }
+        card.addView(bottomRow);
+
+        dialog.show();
     }
 
     private Button makeOverlayButton(String label, int bgColor, int strokeColor, int textColor) {
