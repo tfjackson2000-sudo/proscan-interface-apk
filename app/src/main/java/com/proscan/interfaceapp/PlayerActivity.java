@@ -1763,12 +1763,17 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    });\n");
 
         js.append("    var vBtn = document.getElementById('btn-player-voice');\n");
-        js.append("    vBtn.classList.toggle('active', Boolean(typeof isTts !== 'undefined' && isTts));\n");
+        js.append("    var initVoiceOn = Boolean((window.PlayerBridge && window.PlayerBridge.isVoiceReadoutOn) ? window.PlayerBridge.isVoiceReadoutOn() : (typeof isTts !== 'undefined' && isTts));\n");
+        js.append("    if (typeof isTts !== 'undefined') isTts = initVoiceOn; else window.isTts = initVoiceOn;\n");
+        js.append("    vBtn.classList.toggle('active', initVoiceOn);\n");
         js.append("    vBtn.addEventListener('click', function() {\n");
         js.append("      if (navigator.vibrate) navigator.vibrate(20);\n");
-        js.append("      if (typeof isTts !== 'undefined') isTts = !isTts; else window.isTts = true;\n");
-        js.append("      vBtn.classList.toggle('active', Boolean(isTts));\n");
-        js.append("      if (isTts && window.PlayerBridge && window.PlayerBridge.speakCaption) {\n");
+        js.append("      if (typeof isTts !== 'undefined') isTts = !isTts; else window.isTts = !window.isTts;\n");
+        js.append("      var nextV = Boolean(typeof isTts !== 'undefined' ? isTts : window.isTts);\n");
+        js.append("      vBtn.classList.toggle('active', nextV);\n");
+        js.append("      try { localStorage.setItem('proscan_voice_readout_v1', String(nextV)); } catch(e) {}\n");
+        js.append("      if (window.PlayerBridge && window.PlayerBridge.setVoiceReadoutOn) window.PlayerBridge.setVoiceReadoutOn(nextV);\n");
+        js.append("      if (nextV && window.PlayerBridge && window.PlayerBridge.speakCaption) {\n");
         js.append("        window.PlayerBridge.speakCaption('Voice readout on');\n");
         js.append("      }\n");
         js.append("    });\n");
@@ -3354,6 +3359,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         activeLiveRadioUrl = streamUrl;
         isLiveRadioStream = true;
         final int reqId = ++currentStreamReqId;
+        MainActivity.announceRadioStationIfVoiceOn(stationName);
 
         MainActivity.PriorityRadioEngine.startStation(
                 PlayerActivity.this,
@@ -3918,6 +3924,18 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                     startActivity(i);
                 } catch (Exception ignored) {}
             });
+        }
+
+        @JavascriptInterface
+        public boolean isVoiceReadoutOn() {
+            return prefs != null && prefs.getBoolean("voice_readout_on", false);
+        }
+
+        @JavascriptInterface
+        public void setVoiceReadoutOn(final boolean enabled) {
+            if (prefs != null) {
+                prefs.edit().putBoolean("voice_readout_on", enabled).apply();
+            }
         }
 
         @JavascriptInterface

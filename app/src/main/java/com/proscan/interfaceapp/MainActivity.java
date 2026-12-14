@@ -138,6 +138,53 @@ public class MainActivity extends Activity implements SensorEventListener {
         return next;
     }
 
+    public static void announceRadioStationIfVoiceOn(final String stationName) {
+        final MainActivity inst = sActiveMainInstance;
+        if (inst == null || stationName == null || stationName.trim().isEmpty()) return;
+        if (inst.prefs == null || !inst.prefs.getBoolean("voice_readout_on", false)) return;
+        final String clean = stationName.trim();
+        inst.mainHandler.post(() -> inst.speakPriorityAnnouncement(clean));
+    }
+
+    private void speakPriorityAnnouncement(final String cleanText) {
+        if (cleanText == null || cleanText.isEmpty()) return;
+        PriorityRadioEngine.onTtsSpeechStateChanged(prefs, true);
+        if (tts == null || !ttsReady) {
+            initTTS();
+            mainHandler.postDelayed(() -> speakPriorityDirect(cleanText), 900L);
+            return;
+        }
+        speakPriorityDirect(cleanText);
+    }
+
+    private void speakPriorityDirect(final String cleanText) {
+        final String uttId = "proscan_radio_tts_" + System.currentTimeMillis();
+        activeTtsUtteranceId = uttId;
+        int result = TextToSpeech.ERROR;
+        try {
+            if (tts != null) {
+                if (Build.VERSION.SDK_INT >= 21) {
+                    Bundle params = new Bundle();
+                    params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.55f);
+                    result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, uttId);
+                } else {
+                    result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null);
+                }
+            }
+        } catch (Exception e) {
+            result = TextToSpeech.ERROR;
+        }
+        if (result != TextToSpeech.SUCCESS) {
+            PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+        } else {
+            mainHandler.postDelayed(() -> {
+                if (uttId.equals(activeTtsUtteranceId) && (tts == null || !tts.isSpeaking())) {
+                    PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+                }
+            }, 4200L);
+        }
+    }
+
     public static void openToolsMenuFromExternal(final Activity host) {
         final MainActivity inst = sActiveMainInstance;
         if (inst != null && host != null) {
@@ -837,7 +884,26 @@ public class MainActivity extends Activity implements SensorEventListener {
     private volatile long lastAudioRecoveryMs = 0L;
     private volatile boolean transcriberOnline = false;
     private volatile long lastConnHealthCheckMs = 0L;
+    private int btTapCount = 0;
     private long lastBtTapEventMs = 0L;
+    private boolean globalAppMuted = false;
+    private boolean preMuteRadioPlaying = false;
+    private boolean preMuteScannerSoundOn = false;
+    private String preMuteRadioUrl = "";
+    private String preMuteRadioName = "";
+    private final Runnable btTapFlushRunnable = new Runnable() {
+        @Override
+        public void run() {
+            int count = btTapCount;
+            btTapCount = 0;
+            if (count == 1) {
+                globalAppMuted = false;
+                toggleTalksportAndRadio5();
+            } else if (count >= 2) {
+                toggleGlobalAppMute();
+            }
+        }
+    };
     private SensorManager sensorManager;
     private Sensor tiltSensor;
     private float smoothTiltX = 0f;
@@ -1325,6 +1391,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void forceStopScannerOnHeadphoneDisconnect() {
         scannerAudioConnected = false;
+        globalAppMuted = false;
         PriorityRadioEngine.stopStation();
         setBgServiceRunning(false);
         releaseScannerWakeAndWifiLocks();
@@ -1699,21 +1766,90 @@ public class MainActivity extends Activity implements SensorEventListener {
         mainHandler.post(() -> {
             if (AudioKeepAliveService.ACT_BT_TAP.equals(action)) {
                 long now = System.currentTimeMillis();
-                if (now - lastBtTapEventMs < 450L) return;
+                if (now - lastBtTapEventMs < 180L) return;
                 lastBtTapEventMs = now;
-                toggleTalksportAndRadio5();
+                btTapCount++;
+                mainHandler.removeCallbacks(btTapFlushRunnable);
+                if (btTapCount >= 2) {
+                    btTapFlushRunnable.run();
+                } else {
+                    mainHandler.postDelayed(btTapFlushRunnable, 950L);
+                }
             } else if (AudioKeepAliveService.ACT_TOGGLE_DUCK.equals(action)) {
+                globalAppMuted = false;
                 toggleTalksportAndRadio5();
             } else if (AudioKeepAliveService.ACT_RECONNECT.equals(action)) {
                 executeMappedMediaAction("reconnect_audio");
             } else if (AudioKeepAliveService.ACT_PLAY_PAUSE.equals(action)) {
+                globalAppMuted = false;
                 executeMappedMediaAction("radio_play_pause");
             } else if (AudioKeepAliveService.ACT_NEXT.equals(action)) {
+                globalAppMuted = false;
                 executeMappedMediaAction("next_station");
             } else if (AudioKeepAliveService.ACT_PREV.equals(action)) {
+                globalAppMuted = false;
                 executeMappedMediaAction("prev_station");
             }
         });
+    }
+
+    private void toggleGlobalAppMute() {
+        try {
+            if (!globalAppMuted) {
+                preMuteRadioPlaying = PriorityRadioEngine.isRadioPlaying();
+                preMuteRadioUrl = PriorityRadioEngine.getActiveStationUrl();
+                preMuteRadioName = PriorityRadioEngine.getActiveStationName();
+                preMuteScannerSoundOn = scannerAudioConnected || sScannerSoundOn;
+                if (!preMuteRadioPlaying && !preMuteScannerSoundOn) {
+                    Toast.makeText(this, "Nothing playing", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                globalAppMuted = true;
+                if (preMuteRadioPlaying) {
+                    PriorityRadioEngine.togglePause(prefs);
+                    PriorityRadioEngine.notifyStationChanged(preMuteRadioUrl, preMuteRadioName, false, "bt_mute");
+                }
+                if (preMuteScannerSoundOn) {
+                    sScannerSoundOn = false;
+                    if (webView != null) {
+                        webView.evaluateJavascript("try{if(window.__setScannerAudioState)window.__setScannerAudioState(false);if(window.__syncPowerAndMuteUi)window.__syncPowerAndMuteUi();if(typeof showDisplayHud==='function')showDisplayHud('APP MUTED',1400);}catch(e){}", null);
+                    }
+                }
+                setBgServiceRunning(true);
+                AudioKeepAliveService.updateNotificationState(MainActivity.this, "ProScan • Muted", "2× FreeBuds tap to unmute", false, true);
+                if (prefs != null && prefs.getBoolean("voice_readout_on", false)) {
+                    speakPriorityAnnouncement("App muted");
+                }
+                Toast.makeText(this, "App Muted", Toast.LENGTH_SHORT).show();
+            } else {
+                globalAppMuted = false;
+                if (preMuteRadioPlaying) {
+                    if (!PriorityRadioEngine.isRadioPlaying()) {
+                        String curUrl = PriorityRadioEngine.getActiveStationUrl();
+                        if (curUrl != null && !curUrl.isEmpty()) {
+                            PriorityRadioEngine.togglePause(prefs);
+                            PriorityRadioEngine.notifyStationChanged(curUrl, PriorityRadioEngine.getActiveStationName(), true, "bt_unmute");
+                        } else if (preMuteRadioUrl != null && !preMuteRadioUrl.isEmpty()) {
+                            PriorityRadioEngine.startStation(MainActivity.this, prefs, preMuteRadioUrl, preMuteRadioName,
+                                    () -> mainHandler.post(this::syncMediaNotificationNow), null);
+                            PriorityRadioEngine.notifyStationChanged(preMuteRadioUrl, preMuteRadioName, true, "bt_unmute");
+                        }
+                    }
+                }
+                if (preMuteScannerSoundOn) {
+                    sScannerSoundOn = true;
+                    sScannerPowerOn = true;
+                    if (webView != null) {
+                        webView.evaluateJavascript("try{if(window.__setScannerAudioState)window.__setScannerAudioState(true);if(window.__syncPowerAndMuteUi)window.__syncPowerAndMuteUi();if(typeof showDisplayHud==='function')showDisplayHud('APP UNMUTED',1400);}catch(e){}", null);
+                    }
+                }
+                syncMediaNotificationNow();
+                if (prefs != null && prefs.getBoolean("voice_readout_on", false)) {
+                    speakPriorityAnnouncement("App unmuted");
+                }
+                Toast.makeText(this, "App Unmuted", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception ignored) {}
     }
 
     private boolean isTalksportMatch(String name, String url) {
@@ -1731,12 +1867,12 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void toggleTalksportAndRadio5() {
         try {
-            if (!PriorityRadioEngine.isRadioPlaying()) return;
-            String curName = PriorityRadioEngine.getActiveStationName();
-            String curUrl = PriorityRadioEngine.getActiveStationUrl();
-            boolean onTalksport = isTalksportMatch(curName, curUrl);
-            boolean onRadio5 = isRadio5LiveMatch(curName, curUrl);
-            if (!onTalksport && !onRadio5) return;
+            boolean radioPlaying = PriorityRadioEngine.isRadioPlaying();
+            String curName = radioPlaying ? PriorityRadioEngine.getActiveStationName() : "";
+            String curUrl = radioPlaying ? PriorityRadioEngine.getActiveStationUrl() : "";
+            boolean onTalksport = radioPlaying && isTalksportMatch(curName, curUrl);
+            boolean onRadio5 = radioPlaying && isRadio5LiveMatch(curName, curUrl);
+            if (radioPlaying && !onTalksport && !onRadio5) return;
 
             String raw = prefs.getString("radio_stations_json", "[]");
             if (raw == null || raw.trim().length() <= 2) {
@@ -1783,6 +1919,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     () -> mainHandler.post(this::syncMediaNotificationNow), null);
             PriorityRadioEngine.notifyStationChanged(targetUrl, targetName, true, "bt_double_tap");
             syncMediaNotificationNow();
+            announceRadioStationIfVoiceOn(targetName);
             Toast.makeText(this, "Radio: " + targetName, Toast.LENGTH_SHORT).show();
             if (webView != null) {
                 String safeHud = JSONObject.quote("RADIO: " + targetName.toUpperCase(Locale.ROOT));
@@ -1828,6 +1965,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     () -> mainHandler.post(this::syncMediaNotificationNow), null);
             PriorityRadioEngine.notifyStationChanged(url, name, true, "media_skip");
             syncMediaNotificationNow();
+            announceRadioStationIfVoiceOn(name);
             Toast.makeText(this, "Radio: " + name, Toast.LENGTH_SHORT).show();
         } catch (Exception ignored) {}
     }
@@ -1851,6 +1989,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                                 () -> mainHandler.post(this::syncMediaNotificationNow), null);
                         PriorityRadioEngine.notifyStationChanged(lastUrl, lastName, true, "media_play");
                         syncMediaNotificationNow();
+                        announceRadioStationIfVoiceOn(lastName);
                         Toast.makeText(this, "Radio: " + lastName, Toast.LENGTH_SHORT).show();
                     } else {
                         cycleSavedRadioStation(0);
@@ -2116,7 +2255,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         bgAudioModeEnabled = enable;
         Intent svc = new Intent(this, AudioKeepAliveService.class);
         try {
-            if (enable || scannerAudioConnected || PriorityRadioEngine.isRadioPlaying()) {
+            if (enable || scannerAudioConnected || PriorityRadioEngine.isRadioPlaying() || globalAppMuted) {
                 acquireScannerWakeAndWifiLocks();
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
                 else startService(svc);
@@ -2893,9 +3032,11 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void closeAndExitApp() {
         scannerAudioConnected = false;
+        globalAppMuted = false;
         AudioKeepAliveService.setMediaControlListener(null);
         mainHandler.removeCallbacks(periodicInjector);
         mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
+        mainHandler.removeCallbacks(btTapFlushRunnable);
         PriorityRadioEngine.stopStation();
         setBgServiceRunning(false);
         releaseScannerWakeAndWifiLocks();
@@ -5691,11 +5832,13 @@ public class MainActivity extends Activity implements SensorEventListener {
             webView.resumeTimers();
             int resumedMeter = prefs.getInt("sig_meter_style", -1);
             boolean resumedWake = prefs.getBoolean("wake_lock_on", true);
+            boolean resumedVoice = prefs.getBoolean("voice_readout_on", false);
             webView.evaluateJavascript(
                     "try{" +
                     "var dw=document.getElementById('device-wrapper');if(dw)dw.classList.remove('flipping-out');" +
                     (resumedMeter >= 0 ? "if(window.__applySigMeterStyle && window.__sigMeterStyle!==" + resumedMeter + "){window.__restoringLastLook=true;window.__applySigMeterStyle(" + resumedMeter + ",false);window.__restoringLastLook=false;}" : "") +
                     "var wb=document.getElementById('btn-wake-toggle');if(wb){isWakeLockActive=" + resumedWake + ";wb.classList.toggle('active'," + resumedWake + ");}" +
+                    "if(window.__setVoiceReadoutState){window.__setVoiceReadoutState(" + resumedVoice + ",false,false);}" +
                     "if(window.__updateScannerBatteryHud)window.__updateScannerBatteryHud();" +
                     "if(window.__updateScannerConnHud)window.__updateScannerConnHud();" +
                     "if(window.__updateScannerRadioHud)window.__updateScannerRadioHud();" +
@@ -5719,6 +5862,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         AudioKeepAliveService.setMediaControlListener(null);
         mainHandler.removeCallbacks(periodicInjector);
         mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
+        mainHandler.removeCallbacks(btTapFlushRunnable);
         try { if (sensorManager != null) sensorManager.unregisterListener(this); } catch (Exception ignored) {}
         try { unregisterReceiver(noisyAudioReceiver); } catch (Exception ignored) {}
         try {
