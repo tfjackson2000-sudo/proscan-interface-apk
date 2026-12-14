@@ -1773,7 +1773,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (btTapCount >= 2) {
                     btTapFlushRunnable.run();
                 } else {
-                    mainHandler.postDelayed(btTapFlushRunnable, 1050L);
+                    mainHandler.postDelayed(btTapFlushRunnable, 2200L);
                 }
             } else if (AudioKeepAliveService.ACT_TOGGLE_DUCK.equals(action)) {
                 globalAppMuted = false;
