@@ -1288,7 +1288,8 @@ public class MainActivity extends Activity implements SensorEventListener {
                 webView.evaluateJavascript(
                         "try{if(window.__stopScannerAudioFromBt)window.__stopScannerAudioFromBt();" +
                         "var p=document.getElementById('audio_player');if(p){p.pause();}" +
-                        "isConnected=false;var b=document.getElementById('btn-audio-toggle');if(b)b.classList.remove('active');" +
+                        "isConnected=false;if(typeof isDisplayOn!=='undefined'&&isDisplayOn){window.__scannerMuted=true;}else{window.__scannerMuted=false;}" +
+                        "if(window.__syncPowerAndMuteUi)window.__syncPowerAndMuteUi();" +
                         "window.__voiceReadoutEnabled=false;window.__vOn=false;var vb=document.getElementById('btn-voice-toggle');if(vb)vb.classList.remove('active');}catch(e){}",
                         null
                 );
@@ -1739,7 +1740,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                     webView.evaluateJavascript(
                             "try{" +
                             "var nxt=!(typeof isConnected!=='undefined'&&isConnected);" +
+                            "window.__scannerMuted=!nxt;" +
                             "if(window.__setScannerAudioState)window.__setScannerAudioState(nxt);" +
+                            "if(window.__syncPowerAndMuteUi)window.__syncPowerAndMuteUi();" +
                             "if(typeof showDisplayHud==='function')showDisplayHud('SCANNER AUDIO: '+(nxt?'ON':'OFF'),1400);" +
                             "}catch(e){}",
                             null
@@ -1760,7 +1763,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (webView != null) {
                     webView.evaluateJavascript(
                             "try{window.__simpleAutoDuckOn=" + next + ";" +
-                            "var b=document.getElementById('btn-audio-toggle');if(b)b.innerHTML='<span class=\"inline-led\" id=\"audio-inline-led\"></span> AUDIO'+(" + next + "?' • DUCK':'');" +
+                            "if(window.__syncPowerAndMuteUi)window.__syncPowerAndMuteUi();" +
                             "if(typeof showDisplayHud==='function')showDisplayHud('RADIO AUTO-DUCK: '+(" + next + "?'ON':'OFF'),1500);}catch(e){}",
                             null
                     );
@@ -3143,6 +3146,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        '#btn-lamp-toggle.active .sq-hw-cap::after{background:#fefce8!important;box-shadow:0 0 7px #ffffff!important;}' +\n");
         js.append("        '#btn-hardware-exit.active .sq-hw-cap{background:linear-gradient(180deg,#ef4444 0%,#b91c1c 100%)!important;border-color:#fca5a5!important;box-shadow:0 0 10px rgba(239,68,68,0.85),0 0 18px rgba(239,68,68,0.45),inset 0 1px 2px rgba(255,255,255,0.6)!important;}' +\n");
         js.append("        '#btn-hardware-exit.active .sq-hw-cap::after{background:#fef2f2!important;box-shadow:0 0 6px #ffffff!important;}' +\n");
+        js.append("        '#btn-disp-toggle.active .inline-led{background:#ef4444!important;box-shadow:0 0 8px #ef4444!important;}' +\n");
+        js.append("        '#btn-disp-toggle.active{color:#fca5a5!important;}' +\n");
         js.append("        '#sig-meter-host{display:inline-flex;align-items:center;justify-content:center;width:118px;height:23px;background:rgba(6,8,12,0.82);border:1px solid rgba(255,255,255,0.16);border-radius:5px;padding:2px 5px;box-shadow:inset 0 2px 4px rgba(0,0,0,0.9),0 1px 0 rgba(255,255,255,0.1);position:relative;overflow:hidden;pointer-events:auto;cursor:pointer;}' +\n");
         js.append("        '.sm-mode{display:none;width:100%;height:100%;align-items:center;justify-content:space-between;}' +\n");
         js.append("        '.sm-mode.active{display:flex;}' +\n");
@@ -4186,13 +4191,39 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("    }\n");
 
         js.append("    var oldAudioBtn = document.getElementById('btn-audio-toggle');\n");
+        js.append("    var oldDispBtn = document.getElementById('btn-disp-toggle');\n");
         js.append("    if (oldAudioBtn && !oldAudioBtn.__vlcUnifiedHooked) {\n");
         js.append("      var aBtn = oldAudioBtn.cloneNode(true); aBtn.__vlcUnifiedHooked = true;\n");
         js.append("      oldAudioBtn.parentNode.replaceChild(aBtn, oldAudioBtn);\n");
+        js.append("      var mBtn = null;\n");
+        js.append("      if (oldDispBtn) {\n");
+        js.append("        mBtn = oldDispBtn.cloneNode(true);\n");
+        js.append("        mBtn.removeAttribute('onclick');\n");
+        js.append("        mBtn.__vlcMuteHooked = true;\n");
+        js.append("        oldDispBtn.parentNode.replaceChild(mBtn, oldDispBtn);\n");
+        js.append("      }\n");
         js.append("      window.__simpleAutoDuckOn = (window.AndroidApp && window.AndroidApp.isAutoDuckOn) ? window.AndroidApp.isAutoDuckOn() : true;\n");
+        js.append("      window.__scannerMuted = false;\n");
         js.append("      function renderAudioLabel() {\n");
-        js.append("        var duckTag = window.__simpleAutoDuckOn ? ' • DUCK' : '';\n");
-        js.append("        aBtn.innerHTML = '<span class=\"inline-led\" id=\"audio-inline-led\"></span> AUDIO' + duckTag;\n");
+        js.append("        var isOn = Boolean((typeof isDisplayOn !== 'undefined' && isDisplayOn) || (typeof isConnected !== 'undefined' && isConnected));\n");
+        js.append("        aBtn.classList.toggle('active', isOn);\n");
+        js.append("        aBtn.innerHTML = '<span class=\"inline-led\" id=\"audio-inline-led\"></span> POWER';\n");
+        js.append("        if (mBtn) {\n");
+        js.append("          var muted = Boolean(window.__scannerMuted);\n");
+        js.append("          var duckTag = window.__simpleAutoDuckOn ? ' • DUCK' : '';\n");
+        js.append("          mBtn.classList.toggle('active', muted);\n");
+        js.append("          mBtn.innerHTML = '<span class=\"inline-led\" id=\"disp-inline-led\"></span> ' + (muted ? 'MUTED' : 'MUTE') + duckTag;\n");
+        js.append("        }\n");
+        js.append("      }\n");
+        js.append("      window.__syncPowerAndMuteUi = renderAudioLabel;\n");
+        js.append("      if (typeof window.toggleDisplay === 'function' && !window.__apkToggleDispWrapped) {\n");
+        js.append("        window.__apkToggleDispWrapped = true;\n");
+        js.append("        var origToggleDisp = window.toggleDisplay;\n");
+        js.append("        window.toggleDisplay = function() {\n");
+        js.append("          var r = origToggleDisp.apply(this, arguments);\n");
+        js.append("          renderAudioLabel();\n");
+        js.append("          return r;\n");
+        js.append("        };\n");
         js.append("      }\n");
         js.append("      window.__setScannerAudioState = function(play) {\n");
         js.append("        var player = document.getElementById('audio_player');\n");
@@ -4204,20 +4235,42 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("            if (typeof setupAudioDetection === 'function') setupAudioDetection();\n");
         js.append("            if (window.__applyScannerDspRouting) setTimeout(window.__applyScannerDspRouting, 300);\n");
         js.append("          }\n");
-        js.append("          aBtn.classList.add('active');\n");
         js.append("          if (localStorage.getItem('proscan_voice_readout_v1') === 'true' && window.__setVoiceReadoutState) window.__setVoiceReadoutState(true, false, false);\n");
         js.append("          if (window.AndroidApp && window.AndroidApp.setScannerAudioConnected) window.AndroidApp.setScannerAudioConnected(true);\n");
         js.append("          if (window.AndroidApp) window.AndroidApp.setBackgroundAudioMode(true);\n");
         js.append("        } else {\n");
         js.append("          isConnected = false;\n");
         js.append("          if (player && !player.paused) player.pause();\n");
-        js.append("          aBtn.classList.remove('active');\n");
         js.append("          if (window.__setVoiceReadoutState) window.__setVoiceReadoutState(false, false, false);\n");
         js.append("          if (window.AndroidApp && window.AndroidApp.setScannerAudioConnected) window.AndroidApp.setScannerAudioConnected(false);\n");
         js.append("          if (window.AndroidApp) window.AndroidApp.setBackgroundAudioMode(false);\n");
         js.append("        }\n");
         js.append("        renderAudioLabel();\n");
         js.append("        if (window.__syncPwrGlowState) window.__syncPwrGlowState();\n");
+        js.append("      };\n");
+        js.append("      window.__setScannerPowerState = function(turnOn) {\n");
+        js.append("        if (turnOn) {\n");
+        js.append("          window.__scannerMuted = false;\n");
+        js.append("          if (typeof isDisplayOn !== 'undefined' && !isDisplayOn && typeof toggleDisplay === 'function') toggleDisplay();\n");
+        js.append("          window.__setScannerAudioState(true);\n");
+        js.append("        } else {\n");
+        js.append("          window.__scannerMuted = false;\n");
+        js.append("          window.__setScannerAudioState(false);\n");
+        js.append("          if (typeof isDisplayOn !== 'undefined' && isDisplayOn && typeof toggleDisplay === 'function') toggleDisplay();\n");
+        js.append("        }\n");
+        js.append("        renderAudioLabel();\n");
+        js.append("      };\n");
+        js.append("      window.__toggleScannerMute = function() {\n");
+        js.append("        var nextMuted = !window.__scannerMuted;\n");
+        js.append("        window.__scannerMuted = nextMuted;\n");
+        js.append("        if (nextMuted) {\n");
+        js.append("          window.__setScannerAudioState(false);\n");
+        js.append("          if (typeof showDisplayHud === 'function') showDisplayHud('SCANNER MUTED', 1200);\n");
+        js.append("        } else {\n");
+        js.append("          if (typeof isDisplayOn !== 'undefined' && isDisplayOn) window.__setScannerAudioState(true);\n");
+        js.append("          if (typeof showDisplayHud === 'function') showDisplayHud('SCANNER UNMUTED', 1200);\n");
+        js.append("        }\n");
+        js.append("        renderAudioLabel();\n");
         js.append("      };\n");
         js.append("      window.__lastAudioCtxBounceMs = 0;\n");
         js.append("      window.__lastStreamReconnectMs = 0;\n");
@@ -4348,29 +4401,53 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          __wdPausedTicks = 0; __wdLastAdvMs = Date.now();\n");
         js.append("        }\n");
         js.append("      }, 2500);\n");
-        js.append("      window.__stopScannerAudioFromBt = function() { window.__setScannerAudioState(false); };\n");
+        js.append("      window.__stopScannerAudioFromBt = function() { window.__scannerMuted = Boolean(typeof isDisplayOn !== 'undefined' && isDisplayOn); window.__setScannerAudioState(false); };\n");
         js.append("      var aTimer = null, aLong = false;\n");
         js.append("      aBtn.addEventListener('pointerdown', function() {\n");
         js.append("        clearTimeout(aTimer); aLong = false;\n");
         js.append("        aTimer = setTimeout(function() {\n");
-        js.append("          aTimer = null; aLong = true; if (navigator.vibrate) navigator.vibrate(40);\n");
-        js.append("          if (window.AndroidApp && window.AndroidApp.toggleSimpleAutoDuck) {\n");
-        js.append("            window.__simpleAutoDuckOn = window.AndroidApp.toggleSimpleAutoDuck();\n");
-        js.append("          } else {\n");
-        js.append("            window.__simpleAutoDuckOn = !window.__simpleAutoDuckOn;\n");
-        js.append("          }\n");
-        js.append("          renderAudioLabel();\n");
-        js.append("          if (typeof showDisplayHud === 'function') {\n");
-        js.append("            showDisplayHud('RADIO AUTO-DUCK: ' + (window.__simpleAutoDuckOn ? 'ON' : 'OFF'), 1600);\n");
-        js.append("          }\n");
+        js.append("          aTimer = null; aLong = true; if (navigator.vibrate) navigator.vibrate(35);\n");
+        js.append("          if (typeof toggleDisplay === 'function') toggleDisplay();\n");
+        js.append("          if (typeof showDisplayHud === 'function') showDisplayHud((typeof isDisplayOn !== 'undefined' && isDisplayOn) ? 'DISPLAY: ON' : 'DISPLAY: OFF (AUDIO ONLY)', 1400);\n");
         js.append("        }, 500);\n");
         js.append("      });\n");
         js.append("      aBtn.addEventListener('pointerup', function() {\n");
         js.append("        var wasActive = aTimer !== null; clearTimeout(aTimer); aTimer = null;\n");
-        js.append("        if (wasActive && !aLong) { window.__setScannerAudioState(!isConnected); }\n");
+        js.append("        if (wasActive && !aLong) {\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("          var anyOn = Boolean((typeof isDisplayOn !== 'undefined' && isDisplayOn) || (typeof isConnected !== 'undefined' && isConnected));\n");
+        js.append("          window.__setScannerPowerState(!anyOn);\n");
+        js.append("        }\n");
         js.append("      });\n");
         js.append("      aBtn.addEventListener('pointerleave', function() { clearTimeout(aTimer); aTimer = null; });\n");
         js.append("      aBtn.addEventListener('pointercancel', function() { clearTimeout(aTimer); aTimer = null; });\n");
+        js.append("      if (mBtn) {\n");
+        js.append("        var mTimer = null, mLong = false;\n");
+        js.append("        mBtn.addEventListener('pointerdown', function() {\n");
+        js.append("          clearTimeout(mTimer); mLong = false;\n");
+        js.append("          mTimer = setTimeout(function() {\n");
+        js.append("            mTimer = null; mLong = true; if (navigator.vibrate) navigator.vibrate(40);\n");
+        js.append("            if (window.AndroidApp && window.AndroidApp.toggleSimpleAutoDuck) {\n");
+        js.append("              window.__simpleAutoDuckOn = window.AndroidApp.toggleSimpleAutoDuck();\n");
+        js.append("            } else {\n");
+        js.append("              window.__simpleAutoDuckOn = !window.__simpleAutoDuckOn;\n");
+        js.append("            }\n");
+        js.append("            renderAudioLabel();\n");
+        js.append("            if (typeof showDisplayHud === 'function') {\n");
+        js.append("              showDisplayHud('RADIO AUTO-DUCK: ' + (window.__simpleAutoDuckOn ? 'ON' : 'OFF'), 1600);\n");
+        js.append("            }\n");
+        js.append("          }, 500);\n");
+        js.append("        });\n");
+        js.append("        mBtn.addEventListener('pointerup', function() {\n");
+        js.append("          var wasActive = mTimer !== null; clearTimeout(mTimer); mTimer = null;\n");
+        js.append("          if (wasActive && !mLong) {\n");
+        js.append("            if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("            window.__toggleScannerMute();\n");
+        js.append("          }\n");
+        js.append("        });\n");
+        js.append("        mBtn.addEventListener('pointerleave', function() { clearTimeout(mTimer); mTimer = null; });\n");
+        js.append("        mBtn.addEventListener('pointercancel', function() { clearTimeout(mTimer); mTimer = null; });\n");
+        js.append("      }\n");
         js.append("    }\n");
 
         /* Top LEDs Right: LAMP (Momentary 800ms Flash) and PWR */
@@ -4409,31 +4486,28 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         js.append("      var exitBtn = document.createElement('button');\n");
         js.append("      exitBtn.id = 'btn-hardware-exit'; exitBtn.type = 'button';\n");
-        js.append("      exitBtn.title = 'Tap: Power ON / OFF (with confirmation)';\n");
+        js.append("      exitBtn.title = 'Tap: Close / Power Off App';\n");
         js.append("      exitBtn.innerHTML = '<div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">PWR</span>';\n");
+        js.append("      exitBtn.classList.add('active');\n");
         js.append("      ledsRight.appendChild(exitBtn);\n");
-        js.append("      function isAnyPowerOn() {\n");
-        js.append("        var radOn = Boolean(window.AndroidApp && window.AndroidApp.isRadioCurrentlyPlaying && window.AndroidApp.isRadioCurrentlyPlaying());\n");
-        js.append("        return (typeof isDisplayOn !== 'undefined' && isDisplayOn) || (typeof isConnected !== 'undefined' && isConnected) || radOn;\n");
-        js.append("      }\n");
         js.append("      window.__syncPwrGlowState = function() {\n");
-        js.append("        exitBtn.classList.toggle('active', Boolean(isAnyPowerOn()));\n");
+        js.append("        exitBtn.classList.add('active');\n");
         js.append("      };\n");
         js.append("      window.__syncPwrGlowState();\n");
-        js.append("      setInterval(window.__syncPwrGlowState, 600);\n");
 
         js.append("      window.__performScannerPowerOff = function() {\n");
         js.append("        if (navigator.vibrate) navigator.vibrate([45, 60, 55]);\n");
         js.append("        if (window.__setScannerAudioState) window.__setScannerAudioState(false);\n");
         js.append("        isDisplayOn = false;\n");
-        js.append("        window.__syncPwrGlowState();\n");
-        js.append("        var dBtn = document.getElementById('btn-disp-toggle'); if (dBtn) dBtn.classList.remove('active');\n");
+        js.append("        window.__scannerMuted = false;\n");
+        js.append("        if (window.__syncPowerAndMuteUi) window.__syncPowerAndMuteUi();\n");
         js.append("        var dispEl = document.querySelector('.scanner-display');\n");
         js.append("        var logWrap = document.querySelector('.log-wrapper');\n");
         js.append("        var imgD = document.getElementById('custom-imgd'); if (imgD) imgD.classList.add('disconnected');\n");
         js.append("        var imgF = document.getElementById('custom-imgf'); if (imgF) imgF.classList.add('disconnected');\n");
         js.append("        var clk = document.getElementById('display-clock-hud'); if (clk) clk.classList.add('disconnected');\n");
         js.append("        var bat = document.getElementById('scanner-bat-hud'); if (bat) bat.classList.add('disconnected');\n");
+        js.append("        var conn = document.getElementById('scanner-conn-hud'); if (conn) conn.classList.add('disconnected');\n");
         js.append("        document.documentElement.classList.add('tv-off', 'tv-shutting-down');\n");
         js.append("        if (dispEl) dispEl.classList.add('tv-shutting-down');\n");
         js.append("        if (logWrap) logWrap.classList.add('tv-shutting-down');\n");
@@ -4441,22 +4515,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      };\n");
 
         js.append("      exitBtn.addEventListener('click', function() {\n");
-        js.append("        if (!isAnyPowerOn()) {\n");
-        js.append("          if (navigator.vibrate) navigator.vibrate(35);\n");
-        js.append("          if (typeof isDisplayOn !== 'undefined' && !isDisplayOn && typeof toggleDisplay === 'function') {\n");
-        js.append("            toggleDisplay();\n");
-        js.append("          }\n");
-        js.append("          if (window.__setScannerAudioState) {\n");
-        js.append("            window.__setScannerAudioState(true);\n");
-        js.append("          }\n");
-        js.append("          window.__syncPwrGlowState();\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate(25);\n");
+        js.append("        if (window.AndroidApp && window.AndroidApp.confirmPowerOff) {\n");
+        js.append("          window.AndroidApp.confirmPowerOff();\n");
         js.append("        } else {\n");
-        js.append("          if (navigator.vibrate) navigator.vibrate(25);\n");
-        js.append("          if (window.AndroidApp && window.AndroidApp.confirmPowerOff) {\n");
-        js.append("            window.AndroidApp.confirmPowerOff();\n");
-        js.append("          } else {\n");
-        js.append("            window.__performScannerPowerOff();\n");
-        js.append("          }\n");
+        js.append("          window.__performScannerPowerOff();\n");
         js.append("        }\n");
         js.append("      });\n");
         js.append("    }\n");
