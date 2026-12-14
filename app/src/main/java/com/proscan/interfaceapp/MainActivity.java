@@ -1545,6 +1545,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (scannerAudioConnected || PriorityRadioEngine.isRadioPlaying() || bgAudioModeEnabled) {
             PriorityRadioEngine.syncLockScreenMetadata(MainActivity.this, prefs, scannerAudioConnected, getConnectionModeLabel());
         }
+        if (webView != null) {
+            mainHandler.post(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("try{if(window.__updateScannerRadioHud)window.__updateScannerRadioHud();}catch(e){}", null);
+                }
+            });
+        }
     }
 
     private void checkConnectionHealthAsync(final boolean force) {
@@ -2767,6 +2774,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
+        public String getActiveRadioTitle() {
+            if (!PriorityRadioEngine.isRadioPlaying()) return "";
+            String nm = PriorityRadioEngine.getActiveStationName();
+            return nm != null ? nm.trim() : "";
+        }
+
+        @JavascriptInterface
         public void confirmPowerOff() {
             mainHandler.post(() -> {
                 new AlertDialog.Builder(MainActivity.this)
@@ -3249,6 +3263,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        '#scanner-conn-hud.disconnected{opacity:0!important;pointer-events:none!important;}' +\n");
         js.append("        '#scanner-conn-txt{color:inherit!important;font-family:inherit!important;font-size:inherit!important;font-weight:inherit!important;letter-spacing:inherit!important;line-height:inherit!important;}' +\n");
         js.append("        'html.tv-off .scanner-display #scanner-conn-hud, .scanner-display.tv-shutting-down #scanner-conn-hud{opacity:0!important;visibility:hidden!important;}' +\n");
+        js.append("        '#scanner-radio-hud{display:none!important;align-items:center!important;justify-content:center!important;width:100%!important;flex:0 0 auto!important;padding:3px 6px 1px!important;margin:2px 0 0!important;border:none!important;border-top:1px solid var(--log-cell-border,rgba(0,0,0,0.22))!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;font-family:\"JetBrains Mono\",monospace!important;font-size:10px!important;font-weight:800!important;letter-spacing:0.7px!important;color:var(--log-text)!important;opacity:0.9!important;cursor:pointer!important;pointer-events:auto!important;line-height:1.15!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;}' +\n");
+        js.append("        '#scanner-radio-hud.active{display:flex!important;}' +\n");
+        js.append("        '#scanner-radio-hud:active{opacity:0.45!important;}' +\n");
+        js.append("        '#scanner-radio-hud.disconnected, html.tv-off .scanner-display #scanner-radio-hud, .scanner-display.tv-shutting-down #scanner-radio-hud{display:none!important;}' +\n");
+        js.append("        '#scanner-radio-txt{color:inherit!important;font-family:inherit!important;font-size:inherit!important;font-weight:inherit!important;letter-spacing:inherit!important;line-height:inherit!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;}' +\n");
         js.append("        '.bat-icon-box{display:inline-block;width:13px;height:8px;border:1.4px solid currentColor;border-radius:2px;padding:1px;position:relative;vertical-align:middle;margin-right:4px;box-sizing:border-box;flex-shrink:0;}' +\n");
         js.append("        '.bat-icon-box::after{content:\"\";position:absolute;right:-3px;top:1px;width:1.5px;height:3px;background:currentColor;border-radius:0 1px 1px 0;}' +\n");
         js.append("        '.bat-icon-fill{display:block;height:100%;background:currentColor;width:80%;transition:width 0.3s ease;}';\n");
@@ -3833,9 +3852,40 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        } catch(e) {}\n");
         js.append("      };\n");
         js.append("      window.__updateScannerConnHud();\n");
+        js.append("      var radioHudEl = document.getElementById('scanner-radio-hud');\n");
+        js.append("      if (!radioHudEl) {\n");
+        js.append("        radioHudEl = document.createElement('button');\n");
+        js.append("        radioHudEl.id = 'scanner-radio-hud'; radioHudEl.type = 'button';\n");
+        js.append("        radioHudEl.title = 'Tap to open Radio';\n");
+        js.append("        radioHudEl.innerHTML = '<span id=\"scanner-radio-txt\"></span>';\n");
+        js.append("        radioHudEl.addEventListener('click', function(ev) {\n");
+        js.append("          ev.stopPropagation();\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("          if (window.__syncThemeInMem) window.__syncThemeInMem();\n");
+        js.append("          var wrap = document.getElementById('device-wrapper'); if (wrap) wrap.classList.add('flipping-out');\n");
+        js.append("          setTimeout(function() { if (window.AndroidApp && window.AndroidApp.openBroadcastRadio) window.AndroidApp.openBroadcastRadio(); }, 160);\n");
+        js.append("        });\n");
+        js.append("        dispBox.appendChild(radioHudEl);\n");
+        js.append("      }\n");
+        js.append("      window.__updateScannerRadioHud = function() {\n");
+        js.append("        try {\n");
+        js.append("          var cEl = document.getElementById('display-clock-hud');\n");
+        js.append("          var rEl = document.getElementById('scanner-radio-hud');\n");
+        js.append("          if (!rEl) return;\n");
+        js.append("          var isOff = cEl ? cEl.classList.contains('disconnected') : (typeof isDisplayOn !== 'undefined' && !isDisplayOn);\n");
+        js.append("          var title = (window.AndroidApp && typeof window.AndroidApp.getActiveRadioTitle === 'function') ? String(window.AndroidApp.getActiveRadioTitle() || '').trim() : '';\n");
+        js.append("          var show = Boolean(!isOff && title);\n");
+        js.append("          rEl.classList.toggle('disconnected', Boolean(isOff));\n");
+        js.append("          rEl.classList.toggle('active', show);\n");
+        js.append("          var tSpan = document.getElementById('scanner-radio-txt');\n");
+        js.append("          if (tSpan && show) tSpan.innerText = '\\u266A RADIO: ' + title.toUpperCase();\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      window.__updateScannerRadioHud();\n");
         js.append("      if (!window.__scannerBatTimerInstalled) {\n");
         js.append("        window.__scannerBatTimerInstalled = true;\n");
         js.append("        setInterval(window.__updateScannerBatteryHud, 10000);\n");
+        js.append("        setInterval(function() { if (window.__updateScannerRadioHud) window.__updateScannerRadioHud(); }, 2500);\n");
         js.append("        setInterval(function() {\n");
         js.append("          if (window.__updateScannerConnHud) window.__updateScannerConnHud();\n");
         js.append("          if (window.AndroidApp && window.AndroidApp.requestConnectionHealthCheck) window.AndroidApp.requestConnectionHealthCheck();\n");
@@ -3845,6 +3895,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          new MutationObserver(function() {\n");
         js.append("            window.__updateScannerBatteryHud();\n");
         js.append("            if (window.__updateScannerConnHud) window.__updateScannerConnHud();\n");
+        js.append("            if (window.__updateScannerRadioHud) window.__updateScannerRadioHud();\n");
         js.append("          }).observe(clkObsTarget, { attributes: true, attributeFilter: ['class'] });\n");
         js.append("        }\n");
         js.append("      }\n");
@@ -4561,6 +4612,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        var clk = document.getElementById('display-clock-hud'); if (clk) clk.classList.add('disconnected');\n");
         js.append("        var bat = document.getElementById('scanner-bat-hud'); if (bat) bat.classList.add('disconnected');\n");
         js.append("        var conn = document.getElementById('scanner-conn-hud'); if (conn) conn.classList.add('disconnected');\n");
+        js.append("        var rHud = document.getElementById('scanner-radio-hud'); if (rHud) rHud.classList.add('disconnected');\n");
         js.append("        document.documentElement.classList.add('tv-off', 'tv-shutting-down');\n");
         js.append("        if (dispEl) dispEl.classList.add('tv-shutting-down');\n");
         js.append("        if (logWrap) logWrap.classList.add('tv-shutting-down');\n");
@@ -5545,6 +5597,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     "var wb=document.getElementById('btn-wake-toggle');if(wb){isWakeLockActive=" + resumedWake + ";wb.classList.toggle('active'," + resumedWake + ");}" +
                     "if(window.__updateScannerBatteryHud)window.__updateScannerBatteryHud();" +
                     "if(window.__updateScannerConnHud)window.__updateScannerConnHud();" +
+                    "if(window.__updateScannerRadioHud)window.__updateScannerRadioHud();" +
                     "}catch(e){}",
                     null
             );
