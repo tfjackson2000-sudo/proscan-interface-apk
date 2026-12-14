@@ -103,19 +103,18 @@ public class AudioKeepAliveService extends Service {
                     public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
                         if (mediaButtonIntent != null) {
                             KeyEvent ke = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
-                            if (ke != null && ke.getAction() == KeyEvent.ACTION_DOWN && ke.getRepeatCount() == 0) {
+                            if (ke != null) {
                                 int code = ke.getKeyCode();
-                                if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                                boolean isBtControlKey = (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                                         || code == KeyEvent.KEYCODE_HEADSETHOOK
                                         || code == KeyEvent.KEYCODE_MEDIA_PLAY
-                                        || code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
-                                    dispatchControlAction(ACT_BT_TAP);
-                                    return true;
-                                } else if (code == KeyEvent.KEYCODE_MEDIA_NEXT) {
-                                    dispatchControlAction(ACT_NEXT);
-                                    return true;
-                                } else if (code == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
-                                    dispatchControlAction(ACT_PREV);
+                                        || code == KeyEvent.KEYCODE_MEDIA_PAUSE
+                                        || code == KeyEvent.KEYCODE_MEDIA_NEXT
+                                        || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                                if (isBtControlKey) {
+                                    if (ke.getAction() == KeyEvent.ACTION_DOWN && ke.getRepeatCount() == 0) {
+                                        dispatchControlAction(ACT_BT_TAP);
+                                    }
                                     return true;
                                 }
                             }
@@ -135,12 +134,12 @@ public class AudioKeepAliveService extends Service {
 
                     @Override
                     public void onSkipToNext() {
-                        dispatchControlAction(ACT_NEXT);
+                        dispatchControlAction(ACT_BT_TAP);
                     }
 
                     @Override
                     public void onSkipToPrevious() {
-                        dispatchControlAction(ACT_PREV);
+                        dispatchControlAction(ACT_BT_TAP);
                     }
 
                     @Override

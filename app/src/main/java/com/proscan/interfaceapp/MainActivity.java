@@ -1766,14 +1766,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         mainHandler.post(() -> {
             if (AudioKeepAliveService.ACT_BT_TAP.equals(action)) {
                 long now = System.currentTimeMillis();
-                if (now - lastBtTapEventMs < 180L) return;
+                if (now - lastBtTapEventMs < 250L) return;
                 lastBtTapEventMs = now;
                 btTapCount++;
                 mainHandler.removeCallbacks(btTapFlushRunnable);
                 if (btTapCount >= 2) {
                     btTapFlushRunnable.run();
                 } else {
-                    mainHandler.postDelayed(btTapFlushRunnable, 950L);
+                    mainHandler.postDelayed(btTapFlushRunnable, 1050L);
                 }
             } else if (AudioKeepAliveService.ACT_TOGGLE_DUCK.equals(action)) {
                 globalAppMuted = false;
@@ -1852,15 +1852,17 @@ public class MainActivity extends Activity implements SensorEventListener {
         } catch (Exception ignored) {}
     }
 
-    private boolean isTalksportMatch(String name, String url) {
+    private boolean isMainTalksportMatch(String name, String url) {
         String n = name != null ? name.toLowerCase(Locale.ROOT) : "";
         String u = url != null ? url.toLowerCase(Locale.ROOT) : "";
+        if (n.contains("2") || u.contains("talksport2") || u.contains("talksport_2")) return false;
         return n.contains("talksport") || n.contains("talk sport") || u.contains("talksport");
     }
 
-    private boolean isRadio5LiveMatch(String name, String url) {
+    private boolean isMainRadio5LiveMatch(String name, String url) {
         String n = name != null ? name.toLowerCase(Locale.ROOT) : "";
         String u = url != null ? url.toLowerCase(Locale.ROOT) : "";
+        if (n.contains("extra") || u.contains("extra")) return false;
         return n.contains("5 live") || n.contains("radio 5") || n.contains("5live") || n.contains("five live")
                 || u.contains("five_live") || u.contains("5live");
     }
@@ -1870,9 +1872,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             boolean radioPlaying = PriorityRadioEngine.isRadioPlaying();
             String curName = radioPlaying ? PriorityRadioEngine.getActiveStationName() : "";
             String curUrl = radioPlaying ? PriorityRadioEngine.getActiveStationUrl() : "";
-            boolean onTalksport = radioPlaying && isTalksportMatch(curName, curUrl);
-            boolean onRadio5 = radioPlaying && isRadio5LiveMatch(curName, curUrl);
-            if (radioPlaying && !onTalksport && !onRadio5) return;
+            boolean onMainTalksport = radioPlaying && isMainTalksportMatch(curName, curUrl);
 
             String raw = prefs.getString("radio_stations_json", "[]");
             if (raw == null || raw.trim().length() <= 2) {
@@ -1893,25 +1893,18 @@ public class MainActivity extends Activity implements SensorEventListener {
                 String nm = s.optString("name", "").trim();
                 String ur = s.optString("url", "").trim();
                 if (nm.isEmpty() || ur.isEmpty()) continue;
-                String lowNm = nm.toLowerCase(Locale.ROOT);
-                if (isTalksportMatch(nm, ur)) {
-                    boolean isTs2 = lowNm.contains("talksport 2") || lowNm.contains("talksport2") || lowNm.contains("talk sport 2");
-                    if (tsUrl.isEmpty() || !isTs2) {
-                        tsUrl = ur;
-                        tsName = nm;
-                    }
+                if (tsUrl.isEmpty() && isMainTalksportMatch(nm, ur)) {
+                    tsUrl = ur;
+                    tsName = nm;
                 }
-                if (isRadio5LiveMatch(nm, ur)) {
-                    boolean isExtra = lowNm.contains("extra");
-                    if (r5Url.isEmpty() || !isExtra) {
-                        r5Url = ur;
-                        r5Name = nm;
-                    }
+                if (r5Url.isEmpty() && isMainRadio5LiveMatch(nm, ur)) {
+                    r5Url = ur;
+                    r5Name = nm;
                 }
             }
 
-            String targetUrl = onTalksport ? r5Url : tsUrl;
-            String targetName = onTalksport ? r5Name : tsName;
+            String targetUrl = onMainTalksport ? r5Url : tsUrl;
+            String targetName = onMainTalksport ? r5Name : tsName;
             if (targetUrl.isEmpty()) return;
 
             setBgServiceRunning(true);
