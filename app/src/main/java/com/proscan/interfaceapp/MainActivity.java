@@ -768,6 +768,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private LinearLayout connActionBox;
     private Button connOpenTailscaleBtn;
     private volatile boolean waitingForTailscaleReturn = false;
+    private volatile boolean usedTailscaleThisSession = false;
     private volatile boolean isOfflineOverlayVisible = false;
     private volatile int connectAttemptSeq = 0;
     private WebView webView;
@@ -2832,9 +2833,19 @@ public class MainActivity extends Activity implements SensorEventListener {
         try { if (tts != null) { tts.stop(); tts.shutdown(); } } catch (Exception ignored) {}
         stopPostRxPollLoop();
         try { if (webView != null) { webView.loadUrl("about:blank"); webView.stopLoading(); webView.destroy(); } } catch (Exception ignored) {}
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) finishAndRemoveTask();
-        else finish();
-        System.exit(0);
+        boolean shouldDisconnectTs = (usedTailscaleThisSession || "TAILSCALE".equals(getConnectionRouteLabel())) && isVpnActive();
+        if (shouldDisconnectTs) {
+            sendTailscaleDisconnectBroadcast();
+            mainHandler.postDelayed(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) finishAndRemoveTask();
+                else finish();
+                System.exit(0);
+            }, 250L);
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) finishAndRemoveTask();
+            else finish();
+            System.exit(0);
+        }
     }
 
     private WebView createConfiguredWebView() {
@@ -5303,7 +5314,20 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private boolean sendTailscaleConnectBroadcast() {
         try {
+            usedTailscaleThisSession = true;
             Intent i = new Intent("com.tailscale.ipn.CONNECT_VPN");
+            i.setComponent(new ComponentName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver"));
+            i.setPackage("com.tailscale.ipn");
+            sendBroadcast(i);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean sendTailscaleDisconnectBroadcast() {
+        try {
+            Intent i = new Intent("com.tailscale.ipn.DISCONNECT_VPN");
             i.setComponent(new ComponentName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver"));
             i.setPackage("com.tailscale.ipn");
             sendBroadcast(i);
