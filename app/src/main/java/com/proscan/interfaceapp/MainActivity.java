@@ -4543,11 +4543,17 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      window.__syncPwrGlowState();\n");
 
         js.append("      window.__performScannerPowerOff = function() {\n");
-        js.append("        if (navigator.vibrate) navigator.vibrate([45, 60, 55]);\n");
+        js.append("        var wasDisplayOn = Boolean(typeof isDisplayOn !== 'undefined' && isDisplayOn);\n");
         js.append("        if (window.__setScannerAudioState) window.__setScannerAudioState(false);\n");
         js.append("        isDisplayOn = false;\n");
         js.append("        window.__scannerMuted = false;\n");
         js.append("        if (window.__syncPowerAndMuteUi) window.__syncPowerAndMuteUi();\n");
+        js.append("        if (!wasDisplayOn) {\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(25);\n");
+        js.append("          if (window.AndroidApp) window.AndroidApp.exitApp();\n");
+        js.append("          return;\n");
+        js.append("        }\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate([45, 60, 55]);\n");
         js.append("        var dispEl = document.querySelector('.scanner-display');\n");
         js.append("        var logWrap = document.querySelector('.log-wrapper');\n");
         js.append("        var imgD = document.getElementById('custom-imgd'); if (imgD) imgD.classList.add('disconnected');\n");
