@@ -1430,15 +1430,27 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    '.top-center-slot{justify-self:center!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:8px!important;}' +\n");
         js.append("    '.top-leds-right{justify-self:end!important;display:inline-flex!important;gap:8px!important;align-items:center!important;}' +\n");
         js.append("    '.buttons-box{gap:8px!important;padding:9px!important;}#mech-bay{height:216px!important;}' +\n");
+        js.append("    '.player-power-row{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:6px!important;height:36px!important;width:100%!important;}' +\n");
+        js.append("    '.player-power-row .btn{font-size:11.5px!important;font-weight:900!important;letter-spacing:0.6px!important;gap:6px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;}' +\n");
+        js.append("    '.inline-led{width:8px!important;height:8px!important;border-radius:50%!important;background:#ff3333!important;border:1px solid #ff6666!important;box-shadow:0 0 5px #ff3333!important;flex-shrink:0!important;}' +\n");
+        js.append("    '.state-btn.active .inline-led{background:#39ff14!important;border:1px solid #7cff66!important;box-shadow:0 0 6px #39ff14!important;}' +\n");
         js.append("    'html[data-deck=\"lite\"] #mech-bay{display:none!important;}' +\n");
         js.append("    'html[data-deck=\"lite\"] .scanner-display{height:530px!important;}' +\n");
+        js.append("    'html[data-deck=\"lite\"][data-fullscreen-skin=\"true\"] .scanner-display, html[data-deck=\"lite\"][data-skin^=\"fs-\"] .scanner-display{flex:1 1 auto!important;height:auto!important;min-height:360px!important;}' +\n");
+        js.append("    'html[data-deck=\"lite\"] .buttons-box{gap:7px!important;padding:8px!important;}' +\n");
+        js.append("    'html[data-deck=\"lite\"] .player-power-row{height:40px!important;gap:7px!important;}' +\n");
+        js.append("    'html[data-deck=\"lite\"] .player-power-row .btn{font-size:12px!important;}' +\n");
+        js.append("    'html[data-deck=\"lite\"] .btn-row-4{height:44px!important;gap:7px!important;}' +\n");
         js.append("    '@media (orientation: landscape) and (max-height: 540px){' +\n");
         js.append("      '#device-wrapper{width:96vw!important;max-width:96vw!important;height:94dvh!important;max-height:94dvh!important;}' +\n");
         js.append("      '#custom-scanner-ui{display:grid!important;grid-template-columns:1.08fr 1fr!important;grid-template-rows:auto 1fr!important;gap:5px 12px!important;padding:10px 14px!important;height:100%!important;overflow:hidden!important;}' +\n");
         js.append("      '.scanner-display, html[data-deck=\"lite\"] .scanner-display{grid-column:1!important;grid-row:1 / span 2!important;height:100%!important;min-height:0!important;}' +\n");
         js.append("      '.top-controls-container{grid-column:2!important;grid-row:1!important;height:34px!important;}' +\n");
         js.append("      '.buttons-box{grid-column:2!important;grid-row:2!important;height:100%!important;min-height:0!important;padding:6px!important;gap:5px!important;justify-content:space-between!important;}' +\n");
+        js.append("      '.player-power-row, html[data-deck=\"lite\"] .player-power-row{height:27px!important;gap:4px!important;}' +\n");
+        js.append("      '.player-power-row .btn, html[data-deck=\"lite\"] .player-power-row .btn{font-size:9.5px!important;}' +\n");
         js.append("      '.player-nav-row{height:27px!important;gap:4px!important;}' +\n");
+        js.append("      'html[data-deck=\"lite\"] .player-nav-row{height:30px!important;gap:5px!important;}' +\n");
         js.append("      '.player-nav-row .btn{font-size:9.5px!important;}' +\n");
         js.append("      '#mech-bay{flex:1!important;height:auto!important;min-height:110px!important;}' +\n");
         js.append("      '.btn-row-4{height:32px!important;gap:6px!important;}' +\n");
@@ -1560,7 +1572,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("  document.head.appendChild(st);\n");
 
         js.append("  if (typeof decks !== 'undefined' && !decks.some(function(d){ return d.id === 'lite'; })) {\n");
-        js.append("    decks.push({ id: 'lite', btn: 'DECK: LITE', hud: 'ARCHIVE // LITE LOG VIEW' });\n");
+        js.append("    decks.push({ id: 'lite', btn: 'LITE OFF', hud: 'ARCHIVE // LITE LOG VIEW' });\n");
         js.append("  }\n");
         js.append("  var nativeArchiveDeckPref = ").append(nativeArchiveDeckIdx).append(";\n");
         js.append("  var nativeRadioDeckPref = ").append(nativeRadioDeckIdx).append(";\n");
@@ -1571,6 +1583,27 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("  var liteDeckInitIdx = decks.findIndex(function(d){ return d.id === 'lite'; });\n");
         js.append("  window.__prevFullArchiveDeckIdx = (window.__archiveDeckIdx === liteDeckInitIdx) ? 0 : window.__archiveDeckIdx;\n");
         js.append("  window.__prevFullRadioDeckIdx = (window.__radioDeckIdx === liteDeckInitIdx) ? 0 : window.__radioDeckIdx;\n");
+        js.append("  window.__syncPlayerLiteBars = function() {\n");
+        js.append("    var ds = document.getElementById('date-select');\n");
+        js.append("    var fRowEl = ds ? ds.parentNode : null;\n");
+        js.append("    var delRowEl = document.getElementById('archive-del-row');\n");
+        js.append("    var cRowEl = document.getElementById('radio-crud-row');\n");
+        js.append("    var cModeBtn = document.getElementById('btn-mode-cont');\n");
+        js.append("    var dspBtnEl = document.getElementById('btn-dsp-filter');\n");
+        js.append("    if (window.__isBroadcastRadioMode) {\n");
+        js.append("      if (fRowEl) fRowEl.style.setProperty('display', 'none', 'important');\n");
+        js.append("      if (delRowEl) delRowEl.style.setProperty('display', 'none', 'important');\n");
+        js.append("      if (cRowEl) cRowEl.style.setProperty('display', 'grid', 'important');\n");
+        js.append("      if (cModeBtn) cModeBtn.style.display = 'none';\n");
+        js.append("      if (dspBtnEl) dspBtnEl.style.display = 'none';\n");
+        js.append("    } else {\n");
+        js.append("      if (fRowEl) fRowEl.style.setProperty('display', 'grid', 'important');\n");
+        js.append("      if (delRowEl) delRowEl.style.setProperty('display', 'grid', 'important');\n");
+        js.append("      if (cRowEl) cRowEl.style.setProperty('display', 'none', 'important');\n");
+        js.append("      if (cModeBtn) cModeBtn.style.display = 'flex';\n");
+        js.append("      if (dspBtnEl) dspBtnEl.style.display = 'flex';\n");
+        js.append("    }\n");
+        js.append("  };\n");
         js.append("  if (typeof applyDeck === 'function') {\n");
         js.append("    var origApplyDeck = window.applyDeck;\n");
         js.append("    window.applyDeck = function(idx, skipSave) {\n");
@@ -1594,6 +1627,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("          try { if (window.PlayerBridge && window.PlayerBridge.setArchiveDeckPref) window.PlayerBridge.setArchiveDeckPref(deckIdx); } catch(e) {}\n");
         js.append("        }\n");
         js.append("      }\n");
+        js.append("      if (window.__syncPlayerLiteBars) window.__syncPlayerLiteBars();\n");
         js.append("    };\n");
         js.append("    applyDeck(").append(openInRadio ? "window.__radioDeckIdx" : "window.__archiveDeckIdx").append(", true);\n");
         js.append("  }\n");
@@ -1625,7 +1659,13 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      var wasTap = dHoldTimer !== null; clearTimeout(dHoldTimer); dHoldTimer = null;\n");
         js.append("      if (wasTap && !dLongFired) {\n");
         js.append("        if (navigator.vibrate) navigator.vibrate(15);\n");
-        js.append("        applyDeck(deckIdx + 1);\n");
+        js.append("        var liteIdx = decks.findIndex(function(d){ return d.id === 'lite'; });\n");
+        js.append("        if (liteIdx !== -1 && deckIdx === liteIdx) {\n");
+        js.append("          var prevIdx = window.__isBroadcastRadioMode ? (window.__prevFullRadioDeckIdx || 0) : (window.__prevFullArchiveDeckIdx || 0);\n");
+        js.append("          applyDeck(prevIdx);\n");
+        js.append("        } else {\n");
+        js.append("          applyDeck(deckIdx + 1);\n");
+        js.append("        }\n");
         js.append("      }\n");
         js.append("    });\n");
         js.append("    newCycBtn.addEventListener('pointerleave', function() { clearTimeout(dHoldTimer); dHoldTimer = null; });\n");
@@ -1683,7 +1723,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      '</div>' +\n");
         js.append("      '<div class=\"top-leds-right\">' +\n");
         js.append("        '<button id=\"btn-player-lamp\" type=\"button\" title=\"Tap: Bedroom Lights | Hold: Setup Alexa Routine URL\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">LAMP</span></button>' +\n");
-        js.append("        '<button id=\"btn-player-exit\" type=\"button\" class=\"active\" title=\"Tap: Power Off (with confirmation)\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">PWR</span></button>' +\n");
+        js.append("        '<button id=\"btn-player-exit\" type=\"button\" class=\"active\" title=\"Tap: Clean Exit App | Hold: Minimize\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">EXIT</span></button>' +\n");
         js.append("      '</div>';\n");
 
         js.append("    var ledBarsWrap = document.getElementById('sm-led-bars');\n");
@@ -1768,14 +1808,24 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      document.documentElement.classList.add('tv-shutting-down');\n");
         js.append("      setTimeout(function() { if (window.PlayerBridge && window.PlayerBridge.exitEntireApp) window.PlayerBridge.exitEntireApp(); }, 720);\n");
         js.append("    };\n");
-        js.append("    exBtn.addEventListener('click', function() {\n");
-        js.append("      if (navigator.vibrate) navigator.vibrate(25);\n");
-        js.append("      if (window.PlayerBridge && window.PlayerBridge.confirmPowerOff) {\n");
-        js.append("        window.PlayerBridge.confirmPowerOff();\n");
-        js.append("      } else {\n");
+        js.append("    var exTimer = null, exLong = false;\n");
+        js.append("    exBtn.addEventListener('pointerdown', function() {\n");
+        js.append("      clearTimeout(exTimer); exLong = false;\n");
+        js.append("      exTimer = setTimeout(function() {\n");
+        js.append("        exTimer = null; exLong = true;\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate(35);\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.minimizeApp) window.PlayerBridge.minimizeApp();\n");
+        js.append("      }, 500);\n");
+        js.append("    });\n");
+        js.append("    exBtn.addEventListener('pointerup', function() {\n");
+        js.append("      var wasTap = exTimer !== null; clearTimeout(exTimer); exTimer = null;\n");
+        js.append("      if (wasTap && !exLong) {\n");
         js.append("        window.__performPlayerPowerOff();\n");
         js.append("      }\n");
         js.append("    });\n");
+        js.append("    exBtn.addEventListener('pointerleave', function() { clearTimeout(exTimer); exTimer = null; });\n");
+        js.append("    exBtn.addEventListener('pointercancel', function() { clearTimeout(exTimer); exTimer = null; });\n");
+        js.append("    exBtn.addEventListener('contextmenu', function(ev) { ev.preventDefault(); });\n");
         js.append("  }\n");
         /* Live Top S-Meter & RX/LOG LED Animator (Reacts to Both Broadcast Radio & Archive Tracks!) */
         js.append("  var smCarrierLvl = 0, smAudioLvl = 0, smPhase = 0;\n");
@@ -1913,6 +1963,40 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("  var origBackBtn = document.getElementById('btn-back-radio');\n");
         js.append("  var origTopRow = origBackBtn ? origBackBtn.parentNode : null;\n");
         js.append("  if (origTopRow && !document.getElementById('btn-switch-radio-archive')) {\n");
+        js.append("    if (origTopRow.parentNode && !document.getElementById('player-scanner-power-row')) {\n");
+        js.append("      var pwrRow = document.createElement('div');\n");
+        js.append("      pwrRow.id = 'player-scanner-power-row';\n");
+        js.append("      pwrRow.className = 'player-power-row';\n");
+        js.append("      var pPwrBtn = document.createElement('button');\n");
+        js.append("      pPwrBtn.id = 'btn-player-scanner-power'; pPwrBtn.className = 'btn state-btn'; pPwrBtn.type = 'button';\n");
+        js.append("      pPwrBtn.innerHTML = '<span class=\"inline-led\"></span> POWER';\n");
+        js.append("      var pSndBtn = document.createElement('button');\n");
+        js.append("      pSndBtn.id = 'btn-player-scanner-sound'; pSndBtn.className = 'btn state-btn'; pSndBtn.type = 'button';\n");
+        js.append("      pSndBtn.innerHTML = '<span class=\"inline-led\"></span> SOUND';\n");
+        js.append("      pwrRow.appendChild(pPwrBtn);\n");
+        js.append("      pwrRow.appendChild(pSndBtn);\n");
+        js.append("      origTopRow.parentNode.insertBefore(pwrRow, origTopRow);\n");
+        js.append("      window.__syncPlayerScannerPowerBtns = function() {\n");
+        js.append("        try {\n");
+        js.append("          var pOn = Boolean(window.PlayerBridge && window.PlayerBridge.isScannerPowerOn && window.PlayerBridge.isScannerPowerOn());\n");
+        js.append("          var sOn = Boolean(window.PlayerBridge && window.PlayerBridge.isScannerSoundOn && window.PlayerBridge.isScannerSoundOn());\n");
+        js.append("          pPwrBtn.classList.toggle('active', pOn);\n");
+        js.append("          pSndBtn.classList.toggle('active', sOn);\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      window.__syncPlayerScannerPowerBtns();\n");
+        js.append("      setInterval(window.__syncPlayerScannerPowerBtns, 800);\n");
+        js.append("      pPwrBtn.addEventListener('click', function() {\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.toggleScannerPower) window.PlayerBridge.toggleScannerPower();\n");
+        js.append("        window.__syncPlayerScannerPowerBtns();\n");
+        js.append("      });\n");
+        js.append("      pSndBtn.addEventListener('click', function() {\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.toggleScannerSound) window.PlayerBridge.toggleScannerSound();\n");
+        js.append("        window.__syncPlayerScannerPowerBtns();\n");
+        js.append("      });\n");
+        js.append("    }\n");
         js.append("    origTopRow.className = 'player-nav-row';\n");
         js.append("    var newScannerBtn = origBackBtn.cloneNode(true);\n");
         js.append("    newScannerBtn.innerText = 'SCANNER';\n");
@@ -2516,6 +2600,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("        if (cRowEl) cRowEl.style.setProperty('display', 'grid', 'important');\n");
         js.append("        if (cModeBtn) cModeBtn.style.display = 'none';\n");
         js.append("        if (dspBtnEl) dspBtnEl.style.display = 'none';\n");
+        js.append("        if (window.__syncPlayerLiteBars) window.__syncPlayerLiteBars();\n");
         js.append("        if (skBar) {\n");
         js.append("          skBar.min = 0; skBar.max = 100;\n");
         js.append("          skBar.value = window.__radioVolPct !== undefined ? window.__radioVolPct : 50;\n");
@@ -2562,6 +2647,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("        if (cRowEl) cRowEl.style.setProperty('display', 'none', 'important');\n");
         js.append("        if (cModeBtn) cModeBtn.style.display = 'flex';\n");
         js.append("        if (dspBtnEl) dspBtnEl.style.display = 'flex';\n");
+        js.append("        if (window.__syncPlayerLiteBars) window.__syncPlayerLiteBars();\n");
         js.append("        if (skBar) skBar.value = 0;\n");
         js.append("        window.__activePlayingFileId = '';\n");
         js.append("        window.renderPlaylist();\n");
@@ -3875,6 +3961,26 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
+        public boolean isScannerPowerOn() {
+            return MainActivity.isScannerPowerOn();
+        }
+
+        @JavascriptInterface
+        public boolean isScannerSoundOn() {
+            return MainActivity.isScannerSoundOn();
+        }
+
+        @JavascriptInterface
+        public boolean toggleScannerPower() {
+            return MainActivity.toggleScannerPowerFromExternal();
+        }
+
+        @JavascriptInterface
+        public boolean toggleScannerSound() {
+            return MainActivity.toggleScannerSoundFromExternal();
+        }
+
+        @JavascriptInterface
         public void minimizeApp() {
             mainHandler.post(() -> moveTaskToBack(true));
         }
@@ -3903,13 +4009,21 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             mainHandler.post(() -> {
                 stopNativePlayer();
                 try { stopService(new Intent(PlayerActivity.this, AudioKeepAliveService.class)); } catch (Exception ignored) {}
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    finishAffinity();
-                    finishAndRemoveTask();
+                boolean tsDisconnected = MainActivity.disconnectTailscaleIfUsedStatic();
+                Runnable finishNow = () -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        finishAffinity();
+                        finishAndRemoveTask();
+                    } else {
+                        finishAffinity();
+                    }
+                    System.exit(0);
+                };
+                if (tsDisconnected) {
+                    mainHandler.postDelayed(finishNow, 250L);
                 } else {
-                    finishAffinity();
+                    finishNow.run();
                 }
-                System.exit(0);
             });
         }
 

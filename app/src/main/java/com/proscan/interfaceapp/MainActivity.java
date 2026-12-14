@@ -101,6 +101,56 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private static final int REQ_LOAD_JSON = 901;
     private static WebView sMainWebViewRef = null;
+    private static volatile MainActivity sActiveMainInstance = null;
+    private static volatile boolean sScannerPowerOn = false;
+    private static volatile boolean sScannerSoundOn = false;
+
+    public static boolean isScannerPowerOn() { return sScannerPowerOn; }
+    public static boolean isScannerSoundOn() { return sScannerSoundOn; }
+
+    public static boolean toggleScannerPowerFromExternal() {
+        final boolean next = !(sScannerPowerOn || sScannerSoundOn);
+        sScannerPowerOn = next;
+        sScannerSoundOn = next;
+        final WebView wv = sMainWebViewRef;
+        if (wv != null) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    wv.evaluateJavascript("try{if(window.__setScannerPowerState)window.__setScannerPowerState(" + next + ");}catch(e){}", null);
+                } catch (Exception ignored) {}
+            });
+        }
+        return next;
+    }
+
+    public static boolean toggleScannerSoundFromExternal() {
+        final boolean next = !sScannerSoundOn;
+        sScannerSoundOn = next;
+        if (next) sScannerPowerOn = true;
+        final WebView wv = sMainWebViewRef;
+        if (wv != null) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    wv.evaluateJavascript("try{if(window.__setScannerAudioState)window.__setScannerAudioState(" + next + ");if(window.__syncPowerAndMuteUi)window.__syncPowerAndMuteUi();}catch(e){}", null);
+                } catch (Exception ignored) {}
+            });
+        }
+        return next;
+    }
+
+    public static boolean disconnectTailscaleIfUsedStatic() {
+        MainActivity inst = sActiveMainInstance;
+        if (inst != null) {
+            try {
+                boolean shouldDisconnect = (inst.usedTailscaleThisSession || "TAILSCALE".equals(inst.getConnectionModeLabel())) && inst.isVpnActive();
+                if (shouldDisconnect) {
+                    inst.sendTailscaleDisconnectBroadcast();
+                    return true;
+                }
+            } catch (Exception ignored) {}
+        }
+        return false;
+    }
 
     public static final class PriorityRadioEngine {
         public interface StationChangeListener {
@@ -1465,6 +1515,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         rootContainer = root;
 
         webView = createConfiguredWebView();
+        sActiveMainInstance = this;
+        sScannerPowerOn = false;
+        sScannerSoundOn = false;
         sMainWebViewRef = webView;
         root.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2428,6 +2481,8 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         @JavascriptInterface
         public void setScannerAudioConnected(final boolean connected) {
+            sScannerSoundOn = connected;
+            if (connected) sScannerPowerOn = true;
             if (!connected) {
                 PriorityRadioEngine.onScannerRxStateChanged(prefs, false, false);
             }
@@ -2435,6 +2490,12 @@ public class MainActivity extends Activity implements SensorEventListener {
                 scannerAudioConnected = connected;
                 setBgServiceRunning(connected || bgAudioModeEnabled);
             });
+        }
+
+        @JavascriptInterface
+        public void syncScannerState(final boolean powerOn, final boolean soundOn) {
+            sScannerPowerOn = powerOn;
+            sScannerSoundOn = soundOn;
         }
 
         @JavascriptInterface
@@ -2903,7 +2964,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                 try { webView.destroy(); } catch (Exception ignored) {}
             }
             webView = createConfiguredWebView();
-            sMainWebViewRef = webView;
+            sActiveMainInstance = this;
+        sScannerPowerOn = false;
+        sScannerSoundOn = false;
+        sMainWebViewRef = webView;
             if (rootContainer != null) {
                 rootContainer.addView(webView, new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
@@ -4338,6 +4402,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          mBtn.classList.toggle('active', soundOn);\n");
         js.append("          mBtn.innerHTML = '<span class=\"inline-led\" id=\"disp-inline-led\"></span> SOUND';\n");
         js.append("        }\n");
+        js.append("        if (window.AndroidApp && window.AndroidApp.syncScannerState) window.AndroidApp.syncScannerState(isOn, soundOn);\n");
         js.append("      }\n");
         js.append("      window.__syncPowerAndMuteUi = renderAudioLabel;\n");
         js.append("      if (typeof window.toggleDisplay === 'function' && !window.__apkToggleDispWrapped) {\n");
