@@ -3,6 +3,10 @@ package com.proscan.interfaceapp;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.ContentUris;
@@ -883,6 +887,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     private volatile boolean pendingAutoResumeScannerAudio = false;
     private volatile long lastAudioRecoveryMs = 0L;
     private volatile boolean transcriberOnline = false;
+    private volatile boolean recorderAlertActive = false;
+    private volatile String recorderAlertMsg = "";
     private volatile long lastConnHealthCheckMs = 0L;
     private int btTapCount = 0;
     private long lastBtTapEventMs = 0L;
@@ -1698,19 +1704,42 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         executor.execute(() -> {
             boolean aiOk = false;
+            boolean recAlert = false;
+            String recMsg = "";
             HttpURLConnection c = null;
             try {
                 URL u = new URL(cleanBase);
                 String host = u.getHost();
                 if (host != null && !host.isEmpty()) {
-                    URL pingUrl = new URL("http://" + host + ":5055/api/known-freqs");
+                    URL pingUrl = new URL("http://" + host + ":5055/api/status");
                     c = (HttpURLConnection) pingUrl.openConnection();
                     c.setConnectTimeout(1800);
-                    c.setReadTimeout(2000);
+                    c.setReadTimeout(2200);
                     c.setUseCaches(false);
                     c.setRequestMethod("GET");
                     int code = c.getResponseCode();
-                    aiOk = (code >= 200 && code < 400);
+                    if (code >= 200 && code < 400) {
+                        aiOk = true;
+                        try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+                            StringBuilder sb = new StringBuilder();
+                            String line;
+                            while ((line = br.readLine()) != null) sb.append(line);
+                            JSONObject jo = new JSONObject(sb.toString());
+                            recAlert = jo.optBoolean("recordingAlert", false);
+                            recMsg = jo.optString("recordingAlertMsg", "");
+                        } catch (Exception ignored) {}
+                    } else if (code == 404) {
+                        // Older transcriber without /api/status — fall back to /api/known-freqs
+                        c.disconnect();
+                        URL fbUrl = new URL("http://" + host + ":5055/api/known-freqs");
+                        c = (HttpURLConnection) fbUrl.openConnection();
+                        c.setConnectTimeout(1800);
+                        c.setReadTimeout(2000);
+                        c.setUseCaches(false);
+                        c.setRequestMethod("GET");
+                        int fbCode = c.getResponseCode();
+                        aiOk = (fbCode >= 200 && fbCode < 400);
+                    }
                 }
             } catch (Exception ignored) {
                 aiOk = false;
@@ -1721,11 +1750,59 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
             transcriberOnline = aiOk;
             final boolean finalAiOk = aiOk;
+            final boolean finalRecAlert = recAlert;
+            final String finalRecMsg = recMsg;
             mainHandler.post(() -> {
                 pushConnectionHudToWebView(mode, finalAiOk);
+                handleRecorderAlertState(finalRecAlert, finalRecMsg);
                 syncMediaNotificationNow();
             });
         });
+    }
+
+    private void handleRecorderAlertState(final boolean active, final String msg) {
+        boolean prevActive = recorderAlertActive;
+        String prevMsg = recorderAlertMsg;
+        recorderAlertActive = active;
+        recorderAlertMsg = msg != null ? msg : "";
+        if (webView != null) {
+            String safeMsg = JSONObject.quote(recorderAlertMsg);
+            webView.evaluateJavascript(
+                    "try{if(window.__updateScannerRecAlert)window.__updateScannerRecAlert(" + active + "," + safeMsg + ");}catch(e){}",
+                    null
+            );
+        }
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (!active) {
+                nm.cancel(9055);
+                return;
+            }
+            if (!prevActive || !recorderAlertMsg.equals(prevMsg)) {
+                final String chId = "proscan_recorder_alerts";
+                if (Build.VERSION.SDK_INT >= 26) {
+                    NotificationChannel ch = new NotificationChannel(chId, "ProScan Recorder Alerts", NotificationManager.IMPORTANCE_HIGH);
+                    ch.setDescription("Alerts if ProScan recording stops on PC");
+                    nm.createNotificationChannel(ch);
+                }
+                Intent openIntent = new Intent(this, MainActivity.class);
+                openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                int pFlags = Build.VERSION.SDK_INT >= 23
+                        ? (PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)
+                        : PendingIntent.FLAG_UPDATE_CURRENT;
+                PendingIntent pi = PendingIntent.getActivity(this, 9055, openIntent, pFlags);
+                Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(this, chId)
+                        : new Notification.Builder(this);
+                nb.setContentTitle("ProScan Recorder Stopped")
+                        .setContentText(recorderAlertMsg.isEmpty() ? "Check ProScan on PC and restart recording" : recorderAlertMsg)
+                        .setSmallIcon(android.R.drawable.stat_sys_warning)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi);
+                nm.notify(9055, nb.build());
+            }
+        } catch (Exception ignored) {}
     }
 
     private void pushConnectionHudToWebView(final String mode, final boolean aiOk) {
@@ -3474,6 +3551,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        '#scanner-radio-hud:active{opacity:0.45!important;}' +\n");
         js.append("        '#scanner-radio-hud.disconnected, html.tv-off .scanner-display #scanner-radio-hud, .scanner-display.tv-shutting-down #scanner-radio-hud{display:none!important;}' +\n");
         js.append("        '#scanner-radio-txt{color:inherit!important;font-family:inherit!important;font-size:inherit!important;font-weight:inherit!important;letter-spacing:inherit!important;line-height:inherit!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;}' +\n");
+        js.append("        '#scanner-rec-alert-hud{display:none!important;position:absolute!important;bottom:22px!important;left:8px!important;right:8px!important;z-index:25!important;padding:5px 8px!important;border-radius:6px!important;background:rgba(153,27,27,0.95)!important;border:1.5px solid #fca5a5!important;color:#ffffff!important;font-family:\"JetBrains Mono\",monospace!important;font-size:9.5px!important;font-weight:900!important;letter-spacing:0.4px!important;text-align:center!important;box-shadow:0 4px 12px rgba(0,0,0,0.75)!important;cursor:pointer!important;}' +\n");
+        js.append("        '#scanner-rec-alert-hud.active{display:block!important;}' +\n");
         js.append("        '.bat-icon-box{display:inline-block;width:13px;height:8px;border:1.4px solid currentColor;border-radius:2px;padding:1px;position:relative;vertical-align:middle;margin-right:4px;box-sizing:border-box;flex-shrink:0;}' +\n");
         js.append("        '.bat-icon-box::after{content:\"\";position:absolute;right:-3px;top:1px;width:1.5px;height:3px;background:currentColor;border-radius:0 1px 1px 0;}' +\n");
         js.append("        '.bat-icon-fill{display:block;height:100%;background:currentColor;width:80%;transition:width 0.3s ease;}';\n");
@@ -4088,6 +4167,23 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        } catch(e) {}\n");
         js.append("      };\n");
         js.append("      window.__updateScannerRadioHud();\n");
+        js.append("      var recAlertEl = document.getElementById('scanner-rec-alert-hud');\n");
+        js.append("      if (!recAlertEl) {\n");
+        js.append("        recAlertEl = document.createElement('div');\n");
+        js.append("        recAlertEl.id = 'scanner-rec-alert-hud';\n");
+        js.append("        recAlertEl.addEventListener('click', function(ev) { ev.stopPropagation(); recAlertEl.classList.remove('active'); });\n");
+        js.append("        dispBox.appendChild(recAlertEl);\n");
+        js.append("      }\n");
+        js.append("      window.__updateScannerRecAlert = function(active, msg) {\n");
+        js.append("        var el = document.getElementById('scanner-rec-alert-hud');\n");
+        js.append("        if (!el) return;\n");
+        js.append("        if (active) {\n");
+        js.append("          el.innerText = '\\u26A0 RECORDER STOPPED — ' + (msg || 'CHECK PROSCAN ON PC');\n");
+        js.append("          el.classList.add('active');\n");
+        js.append("        } else {\n");
+        js.append("          el.classList.remove('active');\n");
+        js.append("        }\n");
+        js.append("      };\n");
         js.append("      if (!window.__scannerBatTimerInstalled) {\n");
         js.append("        window.__scannerBatTimerInstalled = true;\n");
         js.append("        setInterval(window.__updateScannerBatteryHud, 10000);\n");
