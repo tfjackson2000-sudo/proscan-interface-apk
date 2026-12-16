@@ -3688,7 +3688,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          var durSec = 0, dp = du.split(':');\n");
         js.append("          if (dp.length === 2) durSec = (parseInt(dp[0], 10) || 0) * 60 + (parseInt(dp[1], 10) || 0);\n");
         js.append("          else if (dp.length === 3) durSec = (parseInt(dp[0], 10) || 0) * 3600 + (parseInt(dp[1], 10) || 0) * 60 + (parseInt(dp[2], 10) || 0);\n");
-        js.append("          if (durSec <= 1) continue;\n");
+        js.append("          if (durSec <= 1 || (durSec <= 2 && /^CC\\d/i.test(tn))) continue;\n");
         js.append("          counts[fq] = (counts[fq] || 0) + 1;\n");
         js.append("          var tp = tr.split(' '), tm = tp.length > 1 ? tp[tp.length - 1] : tr;\n");
         js.append("          validRows.push({\n");
