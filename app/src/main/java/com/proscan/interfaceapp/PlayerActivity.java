@@ -2621,6 +2621,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("          if (bFr) bFr.innerText = '';\n");
         js.append("        }\n");
         js.append("      } else {\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.markArchiveSeenNow) window.PlayerBridge.markArchiveSeenNow();\n");
         js.append("        if (navRowEl) navRowEl.classList.remove('radio-mode-nav');\n");
         js.append("        if (swBtn) swBtn.innerText = 'RADIO';\n");
         js.append("        if (typeof applyDeck === 'function') applyDeck(typeof window.__archiveDeckIdx === 'number' ? window.__archiveDeckIdx : deckIdx, true);\n");
@@ -4044,7 +4045,15 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
+        public void markArchiveSeenNow() {
+            MainActivity.markArchiveSeenNowStatic(prefs);
+        }
+
+        @JavascriptInterface
         public void closePlayerKeepRadio() {
+            if (!"radio".equalsIgnoreCase(initialStartMode)) {
+                MainActivity.markArchiveSeenNowStatic(prefs);
+            }
             mainHandler.post(() -> {
                 stopArchiveOnlyPlayer();
                 finish();

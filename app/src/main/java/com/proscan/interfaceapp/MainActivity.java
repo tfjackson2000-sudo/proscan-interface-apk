@@ -189,6 +189,20 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
+    public static void markArchiveSeenNowStatic(SharedPreferences sp) {
+        long nowSec = System.currentTimeMillis() / 1000L;
+        if (sp != null) sp.edit().putLong("last_archive_seen_ts", nowSec).apply();
+        MainActivity inst = sActiveMainInstance;
+        if (inst != null) {
+            inst.unreadArchiveCount = 0;
+            inst.mainHandler.post(() -> {
+                if (inst.webView != null) {
+                    inst.webView.evaluateJavascript("try{if(window.__updateArchiveBadge)window.__updateArchiveBadge(0);}catch(e){}", null);
+                }
+            });
+        }
+    }
+
     public static void openToolsMenuFromExternal(final Activity host) {
         final MainActivity inst = sActiveMainInstance;
         if (inst != null && host != null) {
@@ -889,6 +903,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     private volatile boolean transcriberOnline = false;
     private volatile boolean recorderAlertActive = false;
     private volatile String recorderAlertMsg = "";
+    private volatile int unreadArchiveCount = 0;
+    private volatile String cachedBankNamesJson = "{}";
     private volatile long lastConnHealthCheckMs = 0L;
     private int btTapCount = 0;
     private long lastBtTapEventMs = 0L;
@@ -1706,6 +1722,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             boolean aiOk = false;
             boolean recAlert = false;
             String recMsg = "";
+            int unreadRecs = unreadArchiveCount;
+            String bankJson = cachedBankNamesJson;
             HttpURLConnection c = null;
             try {
                 URL u = new URL(cleanBase);
@@ -1727,6 +1745,21 @@ public class MainActivity extends Activity implements SensorEventListener {
                             JSONObject jo = new JSONObject(sb.toString());
                             recAlert = jo.optBoolean("recordingAlert", false);
                             recMsg = jo.optString("recordingAlertMsg", "");
+                            JSONObject bn = jo.optJSONObject("bankNames");
+                            if (bn != null && bn.length() > 0) bankJson = bn.toString();
+                            JSONArray mtimes = jo.optJSONArray("recMtimes");
+                            if (mtimes != null) {
+                                long seenTs = prefs.getLong("last_archive_seen_ts", 0L);
+                                if (seenTs <= 0L) {
+                                    seenTs = System.currentTimeMillis() / 1000L;
+                                    prefs.edit().putLong("last_archive_seen_ts", seenTs).apply();
+                                }
+                                int cnt = 0;
+                                for (int i = 0; i < mtimes.length(); i++) {
+                                    if (mtimes.optLong(i, 0L) > seenTs) cnt++;
+                                }
+                                unreadRecs = cnt;
+                            }
                         } catch (Exception ignored) {}
                     } else if (code == 404) {
                         // Older transcriber without /api/status — fall back to /api/known-freqs
@@ -1749,12 +1782,23 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
             }
             transcriberOnline = aiOk;
+            unreadArchiveCount = unreadRecs;
+            cachedBankNamesJson = bankJson;
             final boolean finalAiOk = aiOk;
             final boolean finalRecAlert = recAlert;
             final String finalRecMsg = recMsg;
+            final int finalUnread = unreadRecs;
+            final String finalBankJson = bankJson;
             mainHandler.post(() -> {
                 pushConnectionHudToWebView(mode, finalAiOk);
                 handleRecorderAlertState(finalRecAlert, finalRecMsg);
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "try{if(window.__updateArchiveBadge)window.__updateArchiveBadge(" + finalUnread + ");" +
+                            "if(window.__applyApkBankLabels)window.__applyApkBankLabels(" + JSONObject.quote(finalBankJson) + ");}catch(e){}",
+                            null
+                    );
+                }
                 syncMediaNotificationNow();
             });
         });
@@ -3006,7 +3050,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
-        public void openArchivePlayer() { openPlayerActivityMode("archive"); }
+        public void openArchivePlayer() {
+            markArchiveSeenNowStatic(prefs);
+            openPlayerActivityMode("archive");
+        }
 
         @JavascriptInterface
         public void openBroadcastRadio() { openPlayerActivityMode("radio"); }
@@ -3441,6 +3488,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        '.essential-controls .scroll-btn{font-size:9px!important;}' +\n");
         js.append("        '.numpad{grid-auto-rows:34px!important;gap:6px!important;}' +\n");
         js.append("        '.numpad .btn{font-size:15.5px!important;font-weight:900!important;}' +\n");
+        js.append("        '.numpad .btn[data-preset-slot]{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;line-height:1!important;gap:1px!important;padding:1px 2px!important;}' +\n");
+        js.append("        '.num-digit{font-size:13.5px!important;font-weight:900!important;line-height:1!important;pointer-events:none!important;}' +\n");
+        js.append("        '.num-bank{font-size:6px!important;font-weight:800!important;letter-spacing:0.3px!important;opacity:0.65!important;line-height:1!important;text-transform:uppercase!important;white-space:nowrap!important;overflow:hidden!important;max-width:94%!important;text-overflow:ellipsis!important;pointer-events:none!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .num-digit{font-size:15.5px!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .num-bank{font-size:7px!important;opacity:0.72!important;}' +\n");
+        js.append("        '#btn-open-player-app{position:relative!important;overflow:visible!important;}' +\n");
+        js.append("        '#btn-open-player-app .arc-badge{position:absolute!important;top:-5px!important;right:-4px!important;min-width:15px!important;height:15px!important;padding:0 3.5px!important;border-radius:999px!important;background:#ef4444!important;border:1px solid #fecaca!important;color:#ffffff!important;font-size:8.5px!important;font-weight:900!important;line-height:13px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;box-shadow:0 0 7px rgba(239,68,68,0.85)!important;pointer-events:none!important;z-index:12!important;}' +\n");
         js.append("        'html.tv-off .scanner-display, .scanner-display.tv-shutting-down{background:#000000!important;border-color:#0a0a0a!important;box-shadow:inset 0 0 24px #000000!important;filter:brightness(1)!important;transition:none!important;}' +\n");
         js.append("        'html.tv-off .scanner-display #custom-imgd, html.tv-off .scanner-display #custom-imgf, html.tv-off .scanner-display .log-wrapper, html.tv-off .scanner-display #display-clock-hud, html.tv-off .scanner-display #scanner-bat-hud, html.tv-off .scanner-display #display-font-hud, .scanner-display.tv-shutting-down #custom-imgd, .scanner-display.tv-shutting-down #custom-imgf, .scanner-display.tv-shutting-down .log-wrapper, .scanner-display.tv-shutting-down #display-clock-hud, .scanner-display.tv-shutting-down #scanner-bat-hud, .scanner-display.tv-shutting-down #display-font-hud{opacity:0!important;visibility:hidden!important;animation:none!important;transition:none!important;}' +\n");
         js.append("        'html[data-skin=\"whiteline\"]{--ui-bg:radial-gradient(circle at 50% 12%,#26292e 0%,#121417 65%,#070809 100%)!important;--btn-bg:linear-gradient(180deg,#2e3238 0%,#181a1e 55%,#0d0e11 100%)!important;--btn-color:#ffffff!important;--btn-active-color:#38bdf8!important;--btn-border:1px solid rgba(255,255,255,0.75)!important;--btn-radius:7px!important;--btn-shadow:0 3px 0 #94a3b8,0 4px 6px rgba(0,0,0,0.85),inset 0 1px 1px rgba(255,255,255,0.45)!important;--btn-shadow-active:0 0 0 #94a3b8,inset 0 2px 5px rgba(0,0,0,0.9)!important;--btn-active-transform:translateY(2px)!important;}' +\n");
@@ -4345,6 +4399,31 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        btn.addEventListener('pointercancel', function() { clr(); armedToLoad = false; });\n");
         js.append("        btn.addEventListener('contextmenu', function(e) { e.preventDefault(); });\n");
         js.append("      });\n");
+        js.append("      window.__applyApkBankLabels = function(jsonOrObj) {\n");
+        js.append("        try {\n");
+        js.append("          var defs = {'1':'AIR','2':'POOR','3':'HAM','4':'MAR','5':'CLR','6':'SU','7':'DMR','8':'PMR','9':'MISC','0':'REC'};\n");
+        js.append("          var parsed = (typeof jsonOrObj === 'string' && jsonOrObj.length > 2) ? JSON.parse(jsonOrObj) : (jsonOrObj && typeof jsonOrObj === 'object' ? jsonOrObj : null);\n");
+        js.append("          if (parsed) {\n");
+        js.append("            Object.keys(parsed).forEach(function(k) {\n");
+        js.append("              var s = String(parsed[k] || '').trim().toUpperCase();\n");
+        js.append("              if (!s) return;\n");
+        js.append("              if (s.indexOf('POOR') === 0) s = 'POOR';\n");
+        js.append("              else if (s.indexOf('MARINE') === 0) s = 'MAR';\n");
+        js.append("              else if (s.indexOf('RECORD') === 0) s = 'REC';\n");
+        js.append("              else if (s.indexOf('CLEAR') === 0) s = 'CLR';\n");
+        js.append("              else s = s.slice(0, 5);\n");
+        js.append("              defs[k] = s;\n");
+        js.append("            });\n");
+        js.append("          }\n");
+        js.append("          document.querySelectorAll('.numpad .btn[data-preset-slot]').forEach(function(b) {\n");
+        js.append("            var sl = b.getAttribute('data-preset-slot');\n");
+        js.append("            if (sl === null) return;\n");
+        js.append("            var lbl = defs[sl] || '';\n");
+        js.append("            b.innerHTML = '<span class=\"num-digit\">' + sl + '</span>' + (lbl ? '<span class=\"num-bank\">' + lbl + '</span>' : '');\n");
+        js.append("          });\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      window.__applyApkBankLabels(").append(JSONObject.quote(cachedBankNamesJson)).append(");\n");
         js.append("    }\n");
 
         /* Theme/skin restore moved to end of injectEnhancements() so #btn-scanner-dsp and #btn-voice-toggle already exist on first pass */
@@ -4452,6 +4531,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      } catch(e) {}\n");
         js.append("      var archiveBtn = logoutBtn.cloneNode(true);\n");
         js.append("      archiveBtn.id = 'btn-open-player-app'; archiveBtn.textContent = 'ARCHIVE';\n");
+        js.append("      window.__updateArchiveBadge = function(cnt) {\n");
+        js.append("        var ab = document.getElementById('btn-open-player-app');\n");
+        js.append("        if (!ab) return;\n");
+        js.append("        var n = parseInt(cnt, 10) || 0;\n");
+        js.append("        ab.innerHTML = n > 0 ? ('ARCHIVE<span class=\"arc-badge\">' + (n > 99 ? '99+' : n) + '</span>') : 'ARCHIVE';\n");
+        js.append("      };\n");
+        js.append("      window.__updateArchiveBadge(").append(unreadArchiveCount).append(");\n");
         js.append("      var radioBtn = logoutBtn.cloneNode(true);\n");
         js.append("      radioBtn.id = 'btn-open-radio-app'; radioBtn.textContent = 'RADIO';\n");
         js.append("      rowParent.replaceChild(archiveBtn, logoutBtn);\n");
@@ -5931,6 +6017,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     "if(window.__updateScannerBatteryHud)window.__updateScannerBatteryHud();" +
                     "if(window.__updateScannerConnHud)window.__updateScannerConnHud();" +
                     "if(window.__updateScannerRadioHud)window.__updateScannerRadioHud();" +
+                    "if(window.__updateArchiveBadge)window.__updateArchiveBadge(" + unreadArchiveCount + ");" +
                     "}catch(e){}",
                     null
             );
