@@ -2708,6 +2708,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
+        public void requestFreshNativeLogPoll() {
+            lastFastHistoryEtag = "";
+            lastNativeLogPollMs = 0L;
+            pollHistoryLogNatively();
+        }
+
+        @JavascriptInterface
         public void triggerBedroomLamp(final boolean turnOn) {
             mainHandler.post(() -> triggerAlexaWebhook(turnOn));
         }
@@ -3708,11 +3715,15 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         js.append("      window.__lastHistoryTextCache = '';\n");
         js.append("      window.__replayCachedHistoryIfBlank = function() {\n");
-        js.append("        if (!isDisplayOn || !window.__lastHistoryTextCache) return;\n");
+        js.append("        if (!isDisplayOn) return;\n");
         js.append("        var tb = document.getElementById('mini-log-data');\n");
-        js.append("        if (tb && (!tb.querySelector('tr[data-line-key]') || tb.children.length <= 1)) {\n");
+        js.append("        var isBlank = Boolean(tb && !tb.querySelector('tr[data-line-key]'));\n");
+        js.append("        if (!isBlank) return;\n");
+        js.append("        if (window.__lastHistoryTextCache) {\n");
         js.append("          window.__lastRenderedIdsSig = '';\n");
         js.append("          window.__onNativeHistoryLogText(window.__lastHistoryTextCache);\n");
+        js.append("        } else if (window.AndroidApp && window.AndroidApp.requestFreshNativeLogPoll) {\n");
+        js.append("          window.AndroidApp.requestFreshNativeLogPoll();\n");
         js.append("        }\n");
         js.append("      };\n");
         js.append("      window.__onNativeHistoryLogText = function(text) {\n");
@@ -3774,7 +3785,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        }\n");
         js.append("        if (html && isDisplayOn) {\n");
         js.append("          var tb = document.getElementById('mini-log-data');\n");
-        js.append("          if (tb && (isNewTopHit || window.__lastRenderedIdsSig !== idsSig || !tb.children.length)) {\n");
+        js.append("          if (tb && (isNewTopHit || window.__lastRenderedIdsSig !== idsSig || !tb.querySelector('tr[data-line-key]'))) {\n");
         js.append("            window.__lastRenderedIdsSig = idsSig;\n");
         js.append("            tb.innerHTML = html;\n");
         js.append("          }\n");
@@ -4749,6 +4760,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        var origToggleDisp = window.toggleDisplay;\n");
         js.append("        window.toggleDisplay = function() {\n");
         js.append("          var r = origToggleDisp.apply(this, arguments);\n");
+        js.append("          if (typeof isDisplayOn !== 'undefined' && isDisplayOn) {\n");
+        js.append("            window.__lastRenderedIdsSig = '';\n");
+        js.append("            if (window.__replayCachedHistoryIfBlank) window.__replayCachedHistoryIfBlank();\n");
+        js.append("          }\n");
         js.append("          renderAudioLabel();\n");
         js.append("          return r;\n");
         js.append("        };\n");
