@@ -1425,10 +1425,10 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    'html[data-skin=\"gunmetal-ice\"], html[data-skin=\"fs-gunmetal-ice\"]{--ui-bg:#000000!important;--btn-bg:linear-gradient(180deg,#1e293b 0%,#0f172a 55%,#060b14 100%)!important;--btn-color:#7dd3fc!important;--btn-active-color:#ffffff!important;--btn-border:1px solid rgba(56,189,248,0.65)!important;--btn-radius:7px!important;--btn-shadow:0 3px 0 #0369a1,0 4px 8px rgba(0,0,0,0.95),inset 0 1px 1px rgba(186,230,253,0.45)!important;--toggle-color:#7dd3fc!important;}' +\n");
         js.append("    'html[data-skin=\"gunmetal-ice\"] #custom-scanner-ui::after, html[data-skin=\"fs-gunmetal-ice\"] #custom-scanner-ui::after{background:radial-gradient(ellipse 65% 38% at var(--shine-x,50%) var(--shine-y,28%),rgba(56,189,248,0.11) 0%,transparent 68%)!important;}' +\n");
         js.append("    '.scanner-display{height:345px!important;position:relative!important;overflow:hidden!important;transition:height 0.22s ease!important;}' +\n");
-        js.append("    '.top-controls-container{height:40px!important;display:grid!important;grid-template-columns:1fr auto 1fr!important;align-items:center!important;width:100%!important;}' +\n");
-        js.append("    '.top-leds-left{justify-self:start!important;display:inline-flex!important;gap:8px!important;align-items:center!important;}' +\n");
-        js.append("    '.top-center-slot{justify-self:center!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:8px!important;}' +\n");
-        js.append("    '.top-leds-right{justify-self:end!important;display:inline-flex!important;gap:8px!important;align-items:center!important;}' +\n");
+        js.append("    '.top-controls-container{height:40px!important;display:grid!important;grid-template-columns:1fr auto 1fr!important;gap:4px!important;align-items:center!important;width:100%!important;}' +\n");
+        js.append("    '.top-leds-left{justify-self:start!important;display:inline-flex!important;gap:5px!important;padding:0!important;align-items:center!important;}' +\n");
+        js.append("    '.top-center-slot{justify-self:center!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:5px!important;}' +\n");
+        js.append("    '.top-leds-right{justify-self:end!important;display:inline-flex!important;gap:5px!important;padding:0!important;align-items:center!important;}' +\n");
         js.append("    '.buttons-box{gap:8px!important;padding:9px!important;}#mech-bay{height:216px!important;}' +\n");
         js.append("    '.player-power-row{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:6px!important;height:36px!important;width:100%!important;}' +\n");
         js.append("    '.player-power-row .btn{font-size:11.5px!important;font-weight:900!important;letter-spacing:0.6px!important;gap:6px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;}' +\n");
@@ -1507,24 +1507,26 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    '.radio-crud-bar{display:none;grid-template-columns:2fr 1fr 1fr 1fr!important;gap:6px!important;height:34px!important;}' +\n");
         js.append("    '.radio-crud-bar .btn{font-size:10.5px!important;font-weight:900!important;padding:2px!important;}' +\n");
         js.append("    '#date-select, #btn-refresh, #btn-open-gdrive, #btn-mode-tts, #cont-status-hud, #btn-cc-toggle{display:none!important;}' +\n");
-        js.append("    '#btn-player-wake, #btn-player-voice, #btn-player-lamp, #btn-player-exit{display:inline-flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:2px!important;background:transparent!important;border:none!important;padding:0!important;margin:0 1px!important;cursor:pointer!important;touch-action:manipulation!important;box-shadow:none!important;}' +\n");
-        js.append("    '.sq-hw-cap{width:28px!important;height:22px!important;border-radius:5px!important;background:linear-gradient(180deg,#262a30 0%,#14171a 100%)!important;border:1.5px solid #090a0c!important;box-shadow:0 2px 4px rgba(0,0,0,0.85),inset var(--btn-hl-x,0px) var(--btn-hl-y,1px) 1px rgba(255,255,255,0.28)!important;display:flex!important;align-items:center!important;justify-content:center!important;transition:all 0.2s ease!important;position:relative!important;}' +\n");
-        js.append("    '.sq-hw-cap::after{content:\"\"!important;width:12px!important;height:4px!important;border-radius:2px!important;background:#334155!important;box-shadow:inset 0 1px 2px rgba(0,0,0,0.8)!important;transition:all 0.2s ease!important;}' +\n");
-        js.append("    '.sq-hw-lbl{font-family:\"JetBrains Mono\",monospace!important;font-size:7px!important;font-weight:900!important;letter-spacing:0.4px!important;color:var(--toggle-color,#94a3b8)!important;line-height:1!important;}' +\n");
-        js.append("    '#btn-player-wake:active .sq-hw-cap, #btn-player-voice:active .sq-hw-cap, #btn-player-lamp:active .sq-hw-cap, #btn-player-exit:active .sq-hw-cap{transform:translateY(1.5px)!important;}' +\n");
+        js.append("    '#btn-player-wake, #btn-player-voice, #btn-player-lamp, #btn-player-min, #btn-player-exit{display:inline-flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:2px!important;background:transparent!important;border:none!important;padding:0!important;margin:0!important;cursor:pointer!important;touch-action:manipulation!important;box-shadow:none!important;}' +\n");
+        js.append("    '.sq-hw-cap{width:24px!important;height:20px!important;border-radius:5px!important;background:linear-gradient(180deg,#262a30 0%,#14171a 100%)!important;border:1.5px solid #090a0c!important;box-shadow:0 2px 4px rgba(0,0,0,0.85),inset var(--btn-hl-x,0px) var(--btn-hl-y,1px) 1px rgba(255,255,255,0.28)!important;display:flex!important;align-items:center!important;justify-content:center!important;transition:all 0.2s ease!important;position:relative!important;}' +\n");
+        js.append("    '.sq-hw-cap::after{content:\"\"!important;width:10px!important;height:3.5px!important;border-radius:2px!important;background:#334155!important;box-shadow:inset 0 1px 2px rgba(0,0,0,0.8)!important;transition:all 0.2s ease!important;}' +\n");
+        js.append("    '.sq-hw-lbl{font-family:\"JetBrains Mono\",monospace!important;font-size:6.5px!important;font-weight:900!important;letter-spacing:0.2px!important;color:var(--toggle-color,#94a3b8)!important;line-height:1!important;}' +\n");
+        js.append("    '#btn-player-wake:active .sq-hw-cap, #btn-player-voice:active .sq-hw-cap, #btn-player-lamp:active .sq-hw-cap, #btn-player-min:active .sq-hw-cap, #btn-player-exit:active .sq-hw-cap{transform:translateY(1.5px)!important;}' +\n");
         js.append("    '#btn-player-wake.active .sq-hw-cap{background:linear-gradient(180deg,#10b981 0%,#047857 100%)!important;border-color:#6ee7b7!important;box-shadow:0 0 10px rgba(16,185,129,0.85),0 0 18px rgba(16,185,129,0.45),inset 0 1px 2px rgba(255,255,255,0.65)!important;}' +\n");
         js.append("    '#btn-player-wake.active .sq-hw-cap::after{background:#ecfdf5!important;box-shadow:0 0 6px #ffffff!important;}' +\n");
         js.append("    '#btn-player-voice.active .sq-hw-cap{background:linear-gradient(180deg,#0ea5e9 0%,#0369a1 100%)!important;border-color:#7dd3fc!important;box-shadow:0 0 10px rgba(14,165,233,0.85),0 0 18px rgba(14,165,233,0.45),inset 0 1px 2px rgba(255,255,255,0.65)!important;}' +\n");
         js.append("    '#btn-player-voice.active .sq-hw-cap::after{background:#f0f9ff!important;box-shadow:0 0 6px #ffffff!important;}' +\n");
         js.append("    '#btn-player-lamp.active .sq-hw-cap{background:linear-gradient(180deg,#facc15 0%,#ca8a04 100%)!important;border-color:#fef08a!important;box-shadow:0 0 11px rgba(250,204,21,0.9),0 0 20px rgba(250,204,21,0.5),inset 0 1px 2px rgba(255,255,255,0.75)!important;}' +\n");
         js.append("    '#btn-player-lamp.active .sq-hw-cap::after{background:#fefce8!important;box-shadow:0 0 7px #ffffff!important;}' +\n");
+        js.append("    '#btn-player-min.active .sq-hw-cap{background:linear-gradient(180deg,#f59e0b 0%,#b45309 100%)!important;border-color:#fcd34d!important;box-shadow:0 0 9px rgba(245,158,11,0.8),0 0 16px rgba(245,158,11,0.4),inset 0 1px 2px rgba(255,255,255,0.65)!important;}' +\n");
+        js.append("    '#btn-player-min.active .sq-hw-cap::after{background:#fffbeb!important;box-shadow:0 0 6px #ffffff!important;}' +\n");
         js.append("    '#btn-player-exit.active .sq-hw-cap{background:linear-gradient(180deg,#ef4444 0%,#b91c1c 100%)!important;border-color:#fca5a5!important;box-shadow:0 0 10px rgba(239,68,68,0.85),0 0 18px rgba(239,68,68,0.45),inset 0 1px 2px rgba(255,255,255,0.6)!important;}' +\n");
         js.append("    '#btn-player-exit.active .sq-hw-cap::after{background:#fef2f2!important;box-shadow:0 0 6px #ffffff!important;}' +\n");
         js.append("    '.player-led-col{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;}' +\n");
         js.append("    '.player-round-led{width:10px;height:10px;border-radius:50%;background:#1a1a1a;border:2px solid #000;box-shadow:inset 1px 1px 3px rgba(0,0,0,0.8),0 1px 1px rgba(255,255,255,0.1);transition:all 0.15s ease;}' +\n");
         js.append("    '#player-rx-led.active{background:#22c55e!important;border-color:#86efac!important;box-shadow:0 0 8px #22c55e,0 0 14px rgba(34,197,94,0.8),inset 1px 1px 2px #fff!important;}' +\n");
         js.append("    '#player-log-led.active{background:#f59e0b!important;border-color:#fde047!important;box-shadow:0 0 8px #f59e0b,0 0 14px rgba(245,158,11,0.8),inset 1px 1px 2px #fff!important;}' +\n");
-        js.append("    '#sig-meter-host{display:inline-flex;align-items:center;justify-content:center;width:118px;height:23px;background:rgba(6,8,12,0.82);border:1px solid rgba(255,255,255,0.16);border-radius:5px;padding:2px 5px;box-shadow:inset 0 2px 4px rgba(0,0,0,0.9),0 1px 0 rgba(255,255,255,0.1);position:relative;overflow:hidden;pointer-events:auto;cursor:pointer;}' +\n");
+        js.append("    '#sig-meter-host{display:inline-flex;align-items:center;justify-content:center;width:96px;height:22px;background:rgba(6,8,12,0.82);border:1px solid rgba(255,255,255,0.16);border-radius:5px;padding:2px 4px;box-shadow:inset 0 2px 4px rgba(0,0,0,0.9),0 1px 0 rgba(255,255,255,0.1);position:relative;overflow:hidden;pointer-events:auto;cursor:pointer;}' +\n");
         js.append("    '.sm-mode{display:none;width:100%;height:100%;align-items:center;justify-content:space-between;}' +\n");
         js.append("    '.sm-mode.active{display:flex;}' +\n");
         js.append("    '.sm-lbl{font-family:\"JetBrains Mono\",monospace;font-size:7.5px;font-weight:900;color:#38bdf8;letter-spacing:0.3px;margin-right:3px;flex-shrink:0;}' +\n");
@@ -1538,7 +1540,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    '.sm-spec-bar{flex:1;height:2px;background:linear-gradient(180deg,#ef4444 0%,#facc15 35%,#22c55e 100%);border-radius:1px 1px 0 0;transition:height 0.04s linear;}' +\n");
         js.append("    '#sm-scope-canvas{width:100%;height:16px;display:block;}' +\n");
         js.append("    '.sm-dig-wrap{display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px;font-family:\"JetBrains Mono\",monospace;}' +\n");
-        js.append("    '#sm-dig-txt{font-size:8.5px;font-weight:900;color:#39ff14;min-width:46px;text-align:left;letter-spacing:-0.3px;}' +\n");
+        js.append("    '#sm-dig-txt{font-size:7.5px;font-weight:900;color:#39ff14;min-width:40px;text-align:left;letter-spacing:-0.3px;}' +\n");
         js.append("    '.sm-peak-track{flex:1;height:8px;background:#0f172a;border:1px solid #334155;border-radius:4px;overflow:hidden;position:relative;}' +\n");
         js.append("    '#sm-peak-fill{height:100%;width:0%;background:linear-gradient(90deg,#22c55e 0%,#facc15 65%,#ef4444 100%);transition:width 0.08s ease-out;}' +\n");
         js.append("    '#deck-vinyl{background:radial-gradient(circle at 46% 54%,#1e2229 0%,#0c0e12 85%)!important;}' +\n");
@@ -1709,6 +1711,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      '<div class=\"top-leds-left\">' +\n");
         js.append("        '<button id=\"btn-player-wake\" type=\"button\" class=\"' + (").append(wakePref).append(" ? 'active' : '') + '\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">WAKE</span></button>' +\n");
         js.append("        '<button id=\"btn-player-voice\" type=\"button\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">VOICE</span></button>' +\n");
+        js.append("        '<button id=\"btn-player-lamp\" type=\"button\" title=\"Tap: Smart Lights | Hold: Setup Alexa Routine URL\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">SMART</span></button>' +\n");
         js.append("      '</div>' +\n");
         js.append("      '<div class=\"top-center-slot\">' +\n");
         js.append("        '<div class=\"player-led-col\"><div id=\"player-rx-led\" class=\"player-round-led\"></div><span class=\"sq-hw-lbl\">RX</span></div>' +\n");
@@ -1722,7 +1725,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("        '<div class=\"player-led-col\"><div id=\"player-log-led\" class=\"player-round-led\"></div><span class=\"sq-hw-lbl\">LOG</span></div>' +\n");
         js.append("      '</div>' +\n");
         js.append("      '<div class=\"top-leds-right\">' +\n");
-        js.append("        '<button id=\"btn-player-lamp\" type=\"button\" title=\"Tap: Bedroom Lights | Hold: Setup Alexa Routine URL\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">LAMP</span></button>' +\n");
+        js.append("        '<button id=\"btn-player-min\" type=\"button\" class=\"active\" title=\"Tap: Minimize App (Keep Audio Running)\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">MIN</span></button>' +\n");
         js.append("        '<button id=\"btn-player-exit\" type=\"button\" class=\"active\" title=\"Tap: Clean Exit App\"><div class=\"sq-hw-cap\"></div><span class=\"sq-hw-lbl\">EXIT</span></button>' +\n");
         js.append("      '</div>';\n");
 
@@ -1805,6 +1808,13 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    lampBtn.addEventListener('pointerleave', function() { clearTimeout(lpTimer); lpTimer = null; });\n");
         js.append("    lampBtn.addEventListener('pointercancel', function() { clearTimeout(lpTimer); lpTimer = null; });\n");
 
+        js.append("    var minBtn = document.getElementById('btn-player-min');\n");
+        js.append("    if (minBtn) {\n");
+        js.append("      minBtn.addEventListener('click', function() {\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.minimizeApp) window.PlayerBridge.minimizeApp();\n");
+        js.append("      });\n");
+        js.append("    }\n");
         js.append("    var exBtn = document.getElementById('btn-player-exit');\n");
         js.append("    window.__performPlayerPowerOff = function() {\n");
         js.append("      exBtn.classList.remove('active');\n");
