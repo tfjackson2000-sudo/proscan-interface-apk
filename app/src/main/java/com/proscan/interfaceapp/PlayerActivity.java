@@ -1458,8 +1458,9 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      '.filter-row-archive, .archive-del-bar, .radio-crud-bar{height:27px!important;gap:5px!important;}' +\n");
         js.append("    '}' +\n");
         js.append("    '#playlist-box{overflow-y:scroll!important;-webkit-overflow-scrolling:touch!important;touch-action:pan-y!important;overscroll-behavior:contain!important;}' +\n");
-        js.append("    '.screen-log-header{grid-template-columns:18px 50px 44px 52px 28px minmax(0,1fr) 24px!important;gap:3px!important;padding:3px 4px!important;align-items:center!important;}' +\n");
-        js.append("    '.rec-row{grid-template-columns:18px 50px 44px 52px 28px minmax(0,1fr) 24px!important;gap:3px!important;padding:4.5px 4px!important;font-size:9.5px!important;align-items:center!important;touch-action:pan-y!important;}' +\n");
+        js.append("    '.screen-log-header{grid-template-columns:16px 49px 49px 50px 34px minmax(0,1fr) 22px!important;gap:3px!important;padding:3px 4px!important;font-size:8.5px!important;letter-spacing:-0.2px!important;align-items:center!important;}' +\n");
+        js.append("    '.rec-row{grid-template-columns:16px 49px 49px 50px 34px minmax(0,1fr) 22px!important;gap:3px!important;padding:4.5px 4px!important;font-size:9px!important;letter-spacing:-0.25px!important;align-items:center!important;touch-action:pan-y!important;}' +\n");
+        js.append("    '.rec-row > span:nth-of-type(-n+4){overflow:visible!important;text-overflow:clip!important;white-space:nowrap!important;}' +\n");
         js.append("    '.rec-chk, #mob-sel-all{width:14px!important;height:14px!important;margin:0!important;accent-color:var(--log-text,#38bdf8)!important;cursor:pointer!important;}' +\n");
         js.append("    '.rec-del-btn{background:#b91c1c!important;border:1px solid #7f1d1d!important;color:#fff!important;border-radius:4px!important;width:22px!important;height:20px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;font-size:11px!important;font-weight:900!important;padding:0!important;line-height:1!important;cursor:pointer!important;box-shadow:0 1px 2px rgba(0,0,0,0.35)!important;}' +\n");
         js.append("    '.archive-del-bar{display:grid!important;grid-template-columns:1fr 1fr!important;gap:6px!important;height:32px!important;}' +\n");
@@ -3190,6 +3191,23 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             if (isBgRadioPlaying) {
                 js.append("  if (window.PlayerBridge && window.PlayerBridge.attachActiveRadioSession) window.PlayerBridge.attachActiveRadioSession();\n");
             }
+        } else {
+            js.append("  var initHdr = document.querySelector('.screen-log-header');\n");
+            js.append("  if (initHdr && !document.getElementById('mob-sel-all')) {\n");
+            js.append("    initHdr.innerHTML = '<input type=\"checkbox\" id=\"mob-sel-all\" title=\"Select all\"><span>DATE</span><span>TIME</span><span>FREQ</span><span>DUR</span><span>NAME</span><span></span>';\n");
+            js.append("    var initSa = document.getElementById('mob-sel-all');\n");
+            js.append("    if (initSa) {\n");
+            js.append("      initSa.onchange = function() {\n");
+            js.append("        var chk = Boolean(initSa.checked);\n");
+            js.append("        for (var si = 0; si < filteredRecs.length; si++) {\n");
+            js.append("          var sk = filteredRecs[si].fileId || filteredRecs[si].fileName;\n");
+            js.append("          if (chk) window.__selectedRecKeys[sk] = true;\n");
+            js.append("          else delete window.__selectedRecKeys[sk];\n");
+            js.append("        }\n");
+            js.append("        window.renderPlaylist();\n");
+            js.append("      };\n");
+            js.append("    }\n");
+            js.append("  }\n");
         }
         js.append("})();");
 
