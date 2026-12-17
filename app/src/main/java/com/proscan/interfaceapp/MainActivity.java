@@ -403,10 +403,19 @@ public class MainActivity extends Activity implements SensorEventListener {
                                     }
                                 }, 1500);
                             }
+                        } else if (!isPlaying && (now - lastReconnectAttemptMs > 12000L) && cachedAppContext != null) {
+                            lastReconnectAttemptMs = now;
+                            final String retryUrl = activeStationUrl;
+                            final String retryName = activeStationName;
+                            handler.postDelayed(() -> {
+                                if (userRequestedPlay && !isPlaying && !retryUrl.isEmpty()) {
+                                    startStation(cachedAppContext, cachedPrefs, retryUrl, retryName, null, null);
+                                }
+                            }, 1500);
                         } else if (isPlaying && isWebFallbackPlaying && sMainWebViewRef != null && (now - lastReconnectAttemptMs > 10000L)) {
                             lastReconnectAttemptMs = now;
                             sMainWebViewRef.evaluateJavascript(
-                                    "try{if(window.__mainBgRadio && (window.__mainBgRadio.paused || window.__mainBgRadio.ended || window.__mainBgRadio.readyState===0)){window.__mainBgRadio.load();window.__mainBgRadio.play().catch(function(){});}}catch(e){}",
+                                    "try{var r=window.__mainBgRadio;if(r){var ct=r.currentTime,nowM=Date.now();if(typeof ct==='number'&&!isNaN(ct)&&ct!==window.__mainBgRadioLastCt&&!r.paused){window.__mainBgRadioLastCt=ct;window.__mainBgRadioLastAdvMs=nowM;}var stalled=(r.paused||r.ended||r.readyState<2||(nowM-(window.__mainBgRadioLastAdvMs||nowM)>12000));if(stalled&&window.__mainBgRadioBaseUrl){window.__mainBgRadioLastAdvMs=nowM;var bu=window.__mainBgRadioBaseUrl;var sep=bu.indexOf('?')===-1?'?':'&';r.pause();r.src=bu+sep+'_t='+nowM;r.load();r.play().catch(function(){});}}}catch(e){}",
                                     null
                             );
                         }
@@ -615,7 +624,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         try {
                             if (sMainWebViewRef != null) {
                                 sMainWebViewRef.evaluateJavascript(
-                                        "try{if(window.__mainBgRadio && (window.__mainBgRadio.paused || window.__mainBgRadio.ended || window.__mainBgRadio.readyState<2)){window.__mainBgRadio.load();window.__mainBgRadio.play().catch(function(){});}}catch(e){}",
+                                        "try{var r=window.__mainBgRadio;if(r&&(r.paused||r.ended||r.readyState<2||(Date.now()-(window.__mainBgRadioLastAdvMs||Date.now())>10000))){var bu=window.__mainBgRadioBaseUrl||r.src||'';if(bu){var sep=bu.indexOf('?')===-1?'?':'&';r.pause();r.src=bu+sep+'_t='+Date.now();}r.load();r.play().catch(function(){});window.__mainBgRadioLastAdvMs=Date.now();}}catch(e){}",
                                         null
                                 );
                             }
@@ -655,6 +664,33 @@ public class MainActivity extends Activity implements SensorEventListener {
             return activeSessionId;
         }
 
+        private static boolean isHlsStreamUrl(String url) {
+            if (url == null) return false;
+            String low = url.toLowerCase(Locale.ROOT);
+            return low.contains(".m3u8") || low.contains("/hls/") || low.contains(".isml/");
+        }
+
+        private static void scheduleNativeMediaRetry(final String retryUrl, final String retryName, final long delayMs) {
+            synchronized (PriorityRadioEngine.class) {
+                isPlaying = false;
+                isWebFallbackPlaying = false;
+                if (radioPlayer != null) {
+                    try { radioPlayer.reset(); radioPlayer.release(); } catch (Exception ignored) {}
+                    radioPlayer = null;
+                }
+                lastReconnectAttemptMs = System.currentTimeMillis();
+                handler.removeCallbacks(duckWatchdogRunnable);
+                if (userRequestedPlay && retryUrl != null && !retryUrl.isEmpty()) {
+                    handler.postDelayed(duckWatchdogRunnable, 500);
+                }
+            }
+            handler.postDelayed(() -> {
+                if (userRequestedPlay && retryUrl != null && retryUrl.equals(activeStationUrl) && cachedAppContext != null) {
+                    startStation(cachedAppContext, cachedPrefs, retryUrl, retryName, null, null);
+                }
+            }, delayMs);
+        }
+
         private static void startPersistentMainWebFallback(final String streamUrl, final Runnable onStarted, final Runnable onError) {
             if (sMainWebViewRef == null) {
                 if (onError != null) onError.run();
@@ -671,14 +707,19 @@ public class MainActivity extends Activity implements SensorEventListener {
                             ? 0.0f : getUserRadioVolumeScalar(cachedPrefs);
                     String safeUrl = JSONObject.quote(streamUrl);
                     String js = "try{" +
+                            "window.__mainBgRadioBaseUrl=" + safeUrl + ";" +
+                            "window.__mainBgRadioLastCt=-1;" +
+                            "window.__mainBgRadioLastAdvMs=Date.now();" +
                             "if(!window.__mainBgRadio){" +
                             "  window.__mainBgRadio=new Audio();" +
-                            "  window.__mainBgRadio.addEventListener('error',function(){setTimeout(function(){if(window.__mainBgRadio&&window.__mainBgRadio.src){window.__mainBgRadio.load();window.__mainBgRadio.play().catch(function(){});}},3000);});" +
-                            "  window.__mainBgRadio.addEventListener('ended',function(){setTimeout(function(){if(window.__mainBgRadio&&window.__mainBgRadio.src){window.__mainBgRadio.load();window.__mainBgRadio.play().catch(function(){});}},2000);});" +
+                            "  window.__mainBgRadio.addEventListener('error',function(){setTimeout(function(){var r=window.__mainBgRadio,bu=window.__mainBgRadioBaseUrl;if(r&&bu&&r.src){var sep=bu.indexOf('?')===-1?'?':'&';r.src=bu+sep+'_t='+Date.now();r.load();r.play().catch(function(){});}},3500);});" +
+                            "  window.__mainBgRadio.addEventListener('ended',function(){setTimeout(function(){var r=window.__mainBgRadio,bu=window.__mainBgRadioBaseUrl;if(r&&bu&&r.src){var sep=bu.indexOf('?')===-1?'?':'&';r.src=bu+sep+'_t='+Date.now();r.load();r.play().catch(function(){});}},2500);});" +
                             "}" +
                             "window.__mainBgRadio.pause();" +
-                            "window.__mainBgRadio.src=" + safeUrl + ";" +
+                            "var sep0=(" + safeUrl + ".indexOf('?')===-1?'?':'&');" +
+                            "window.__mainBgRadio.src=" + safeUrl + "+sep0+'_t='+Date.now();" +
                             "window.__mainBgRadio.volume=" + initVol + ";" +
+                            "window.__mainBgRadio.muted=" + (initVol <= 0.001f) + ";" +
                             "window.__mainBgRadio.play().catch(function(){});" +
                             "}catch(e){}";
                     sMainWebViewRef.evaluateJavascript(js, null);
@@ -728,18 +769,25 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
             userRequestedPlay = true;
             lastReconnectAttemptMs = System.currentTimeMillis();
+            handler.removeCallbacks(duckWatchdogRunnable);
+            handler.postDelayed(duckWatchdogRunnable, 500);
             syncLockScreenMetadata(cachedAppContext, cachedPrefs, true, null);
             final String lowerUrl = activeStationUrl.toLowerCase(Locale.ROOT);
             if (lowerUrl.contains("talksport") || lowerUrl.contains("audioxi") || lowerUrl.contains("sharp-stream")) {
                 startPersistentMainWebFallback(activeStationUrl, onStarted, onError);
                 return;
             }
+            final String reqUrl = activeStationUrl;
+            final String reqName = activeStationName;
             radioExecutor.execute(() -> {
-                final String resolved = resolveRedirectsStatic(activeStationUrl);
+                final String resolved = resolveRedirectsStatic(reqUrl);
                 handler.post(() -> {
+                    if (!userRequestedPlay || !reqUrl.equals(activeStationUrl)) return;
                     try {
                         stopStationInternalOnly();
                         userRequestedPlay = true;
+                        handler.removeCallbacks(duckWatchdogRunnable);
+                        handler.postDelayed(duckWatchdogRunnable, 500);
                         radioPlayer = new MediaPlayer();
                         if (cachedAppContext != null) {
                             radioPlayer.setWakeMode(cachedAppContext, PowerManager.PARTIAL_WAKE_LOCK);
@@ -767,21 +815,25 @@ public class MainActivity extends Activity implements SensorEventListener {
                             if (onStarted != null) onStarted.run();
                         });
                         radioPlayer.setOnCompletionListener(mp -> {
-                            if (userRequestedPlay && !activeStationUrl.isEmpty() && cachedAppContext != null) {
-                                handler.postDelayed(() -> {
-                                    if (userRequestedPlay && !activeStationUrl.isEmpty()) {
-                                        startStation(cachedAppContext, cachedPrefs, activeStationUrl, activeStationName, null, null);
-                                    }
-                                }, 2500);
+                            if (userRequestedPlay && reqUrl.equals(activeStationUrl) && cachedAppContext != null) {
+                                scheduleNativeMediaRetry(reqUrl, reqName, 2500L);
                             }
                         });
                         radioPlayer.setOnErrorListener((mp, what, extra) -> {
-                            startPersistentMainWebFallback(activeStationUrl, onStarted, onError);
+                            if (isHlsStreamUrl(reqUrl) || isHlsStreamUrl(resolved)) {
+                                scheduleNativeMediaRetry(reqUrl, reqName, 5000L);
+                            } else {
+                                startPersistentMainWebFallback(reqUrl, onStarted, onError);
+                            }
                             return true;
                         });
                         radioPlayer.prepareAsync();
                     } catch (Exception e) {
-                        startPersistentMainWebFallback(activeStationUrl, onStarted, onError);
+                        if (isHlsStreamUrl(reqUrl) || isHlsStreamUrl(resolved)) {
+                            scheduleNativeMediaRetry(reqUrl, reqName, 5000L);
+                        } else {
+                            startPersistentMainWebFallback(reqUrl, onStarted, onError);
+                        }
                     }
                 });
             });
@@ -4861,11 +4913,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("            if (srcEl && srcEl.src) rawSrc = srcEl.src;\n");
         js.append("          }\n");
         js.append("          if (rawSrc) {\n");
-        js.append("            window.__scannerStreamBaseUrl = rawSrc;\n");
+        js.append("            var cleanBaseSrc = rawSrc.replace(/([?&])_t=\\d+/g, '$1').replace(/[?&]$/, '');\n");
+        js.append("            window.__scannerStreamBaseUrl = cleanBaseSrc;\n");
+        js.append("            var sepS = cleanBaseSrc.indexOf('?') === -1 ? '?' : '&';\n");
         js.append("            p.pause();\n");
         js.append("            p.removeAttribute('src');\n");
         js.append("            p.load();\n");
-        js.append("            p.src = rawSrc;\n");
+        js.append("            p.src = cleanBaseSrc + sepS + '_t=' + nowR;\n");
         js.append("            p.muted = false; p.volume = 1.0;\n");
         js.append("            p.load();\n");
         js.append("            p.play().catch(function(){});\n");
@@ -4945,9 +4999,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("              if (typeof ct === 'number' && !isNaN(ct) && ct !== __wdLastCt) {\n");
         js.append("                __wdLastCt = ct;\n");
         js.append("                __wdLastAdvMs = Date.now();\n");
-        js.append("              } else if (Date.now() - __wdLastAdvMs > 10000) {\n");
+        js.append("              } else if (Date.now() - __wdLastAdvMs > 6000) {\n");
         js.append("                __wdLastAdvMs = Date.now();\n");
-        js.append("                if (window.__reconnectScannerAudioStream) window.__reconnectScannerAudioStream('stalled_10s');\n");
+        js.append("                if (window.__reconnectScannerAudioStream) window.__reconnectScannerAudioStream('stalled_6s');\n");
         js.append("              }\n");
         js.append("            }\n");
         js.append("          }\n");
