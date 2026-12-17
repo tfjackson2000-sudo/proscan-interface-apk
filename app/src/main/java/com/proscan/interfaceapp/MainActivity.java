@@ -5531,7 +5531,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         final Dialog dialog = createThemedModalDialog(host, card, true);
 
         String[][] items = new String[][]{
-                {"MINIMIZE APP", "Keep audio running"},
+                {"SCANNER STATS", "Hits, hours & silent"},
                 {"RECONNECT", "Refresh live stream"},
                 {"SWAP RADIO", "talkSPORT / Radio 5"},
                 {"CHECK UPDATE", "Latest GitHub APK"},
@@ -5542,7 +5542,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         };
 
         View.OnClickListener[] actions = new View.OnClickListener[]{
-                v -> { dialog.dismiss(); host.moveTaskToBack(true); },
+                v -> { dialog.dismiss(); showScannerStatsDialogOn(host); },
                 v -> { dialog.dismiss(); manualReconnectAudio(); },
                 v -> { dialog.dismiss(); toggleTalksportAndRadio5(); },
                 v -> {
@@ -5607,6 +5607,621 @@ public class MainActivity extends Activity implements SensorEventListener {
         card.addView(closeBtn, closeLp);
 
         dialog.show();
+    }
+
+    private String formatStatsDuration(int totalSec) {
+        if (totalSec < 0) totalSec = 0;
+        int h = totalSec / 3600;
+        int m = (totalSec % 3600) / 60;
+        int s = totalSec % 60;
+        if (h > 0) return h + "h " + m + "m";
+        if (m > 0) return m + "m " + s + "s";
+        return s + "s";
+    }
+
+    private String resolveStatsApiHost() {
+        String[] candidates = new String[]{
+                activeServerUrl,
+                webView != null ? webView.getUrl() : "",
+                prefs != null ? prefs.getString("local_url", "") : "",
+                prefs != null ? prefs.getString("tailscale_url", "") : ""
+        };
+        for (String cand : candidates) {
+            if (cand == null || cand.trim().isEmpty()) continue;
+            try {
+                String h = new URL(cand.trim()).getHost();
+                if (h != null && !h.isEmpty()) return h;
+            } catch (Exception ignored) {}
+        }
+        return "";
+    }
+
+    private Button makeStatsPillBtn(Activity ctx, String label, float d, int[] pal, boolean active) {
+        Button b = new Button(ctx);
+        b.setText(label);
+        b.setAllCaps(true);
+        b.setTextSize(9.5f);
+        b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        b.setMinimumHeight((int) (30 * d));
+        b.setMinHeight((int) (30 * d));
+        b.setMinimumWidth(0);
+        b.setMinWidth(0);
+        b.setPadding((int) (6 * d), (int) (4 * d), (int) (6 * d), (int) (4 * d));
+        styleStatsPillBtn(b, d, pal, active);
+        return b;
+    }
+
+    private void styleStatsPillBtn(Button b, float d, int[] pal, boolean active) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(7 * d);
+        if (active) {
+            gd.setColor(pal[8]);
+            gd.setStroke((int) Math.max(1, 1.2f * d), Color.WHITE);
+            b.setTextColor(Color.parseColor("#041018"));
+        } else {
+            gd.setColor(pal[9]);
+            gd.setStroke((int) Math.max(1, 1 * d), pal[5]);
+            b.setTextColor(pal[7]);
+        }
+        b.setBackground(gd);
+    }
+
+    private LinearLayout makeStatsBox(Activity ctx, float d, int[] pal, int padH, int padV) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (padH * d), (int) (padV * d), (int) (padH * d), (int) (padV * d));
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(pal[9]);
+        gd.setCornerRadius(9 * d);
+        gd.setStroke((int) Math.max(1, 1 * d), pal[5]);
+        box.setBackground(gd);
+        return box;
+    }
+
+    private TextView makeStatsSectionHeader(Activity ctx, String text, float d, int[] pal) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextColor(pal[8]);
+        tv.setTextSize(10f);
+        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        if (Build.VERSION.SDK_INT >= 21) tv.setLetterSpacing(0.06f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = (int) (8 * d);
+        lp.bottomMargin = (int) (4 * d);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private void showScannerStatsDialogOn(final Activity host) {
+        final String skinBase = resolveActiveSkinBaseId();
+        final int[] pal = getActiveSkinPalette(skinBase);
+        final float d = host.getResources().getDisplayMetrics().density;
+        final int screenH = host.getResources().getDisplayMetrics().heightPixels;
+
+        LinearLayout card = createThemedCardShell(host, "SCANNER STATS", "7 DAYS", pal);
+        final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        final TextView spanTv = new TextView(host);
+        spanTv.setText("Loading from PC helper (:5055)...");
+        spanTv.setTextColor(pal[7]);
+        spanTv.setTextSize(9.5f);
+        spanTv.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+        LinearLayout.LayoutParams spanLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        spanLp.bottomMargin = (int) (8 * d);
+        card.addView(spanTv, spanLp);
+
+        // Range pills: TODAY | 7 DAYS | ALL TIME
+        final int[] rangeVals = new int[]{1, 7, 0};
+        final String[] rangeLabels = new String[]{"TODAY", "7 DAYS", "ALL TIME"};
+        final Button[] rangeBtns = new Button[3];
+        LinearLayout rangeRow = new LinearLayout(host);
+        rangeRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 3; i++) {
+            rangeBtns[i] = makeStatsPillBtn(host, rangeLabels[i], d, pal, rangeVals[i] == 7);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = (int) (5 * d);
+            rangeRow.addView(rangeBtns[i], lp);
+        }
+        LinearLayout.LayoutParams rRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rRowLp.bottomMargin = (int) (6 * d);
+        card.addView(rangeRow, rRowLp);
+
+        // Tab pills: TOP | HOURS | NOISY | SILENT
+        final String[] tabKeys = new String[]{"top", "hours", "noisy", "silent"};
+        final String[] tabLabels = new String[]{"TOP", "HOURS", "NOISY", "SILENT"};
+        final Button[] tabBtns = new Button[4];
+        LinearLayout tabRow = new LinearLayout(host);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 4; i++) {
+            tabBtns[i] = makeStatsPillBtn(host, tabLabels[i], d, pal, i == 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = (int) (4 * d);
+            tabRow.addView(tabBtns[i], lp);
+        }
+        LinearLayout.LayoutParams tRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tRowLp.bottomMargin = (int) (8 * d);
+        card.addView(tabRow, tRowLp);
+
+        ScrollView scroll = new ScrollView(host);
+        scroll.setVerticalScrollBarEnabled(true);
+        final LinearLayout body = new LinearLayout(host);
+        body.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(body, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max((int) (260 * d), (int) (screenH * 0.54f)));
+        card.addView(scroll, scLp);
+
+        Button closeBtn = createThemedActionButton(host, "CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        closeLp.topMargin = (int) (10 * d);
+        card.addView(closeBtn, closeLp);
+
+        final int[] curDays = new int[]{7};
+        final String[] curTab = new String[]{"top"};
+        final JSONObject[] curJson = new JSONObject[]{null};
+        final int[] reqSeq = new int[]{0};
+
+        final Runnable renderBody = () -> {
+            body.removeAllViews();
+            JSONObject data = curJson[0];
+            if (data == null) {
+                TextView loading = new TextView(host);
+                loading.setText("Fetching scanner statistics...");
+                loading.setTextColor(pal[7]);
+                loading.setTextSize(11f);
+                loading.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                loading.setGravity(Gravity.CENTER);
+                loading.setPadding(0, (int) (36 * d), 0, (int) (36 * d));
+                body.addView(loading);
+                return;
+            }
+            JSONObject sm = data.optJSONObject("summary");
+            if (sm == null) sm = new JSONObject();
+            String span = data.optString("rangeLabel", "") + "  //  " + data.optString("dateSpan", "");
+            spanTv.setText(span);
+
+            // 2x2 KPI Summary Strip
+            String[][] kpis = new String[][]{
+                    {String.format(Locale.US, "%,d", sm.optInt("realHits", 0)), "REAL HITS",
+                     formatStatsDuration(sm.optInt("realSec", 0)), "VOICE AIRTIME"},
+                    {sm.optInt("hitDbCount", 0) + "/" + sm.optInt("activeDbCount", 0), "ACTIVE CHS HIT",
+                     sm.optInt("noisePct", 0) + "%", "DEAD BURST RATIO"}
+            };
+            for (int r = 0; r < 2; r++) {
+                LinearLayout kRow = new LinearLayout(host);
+                kRow.setOrientation(LinearLayout.HORIZONTAL);
+                for (int c = 0; c < 2; c++) {
+                    LinearLayout kBox = makeStatsBox(host, d, pal, 8, 6);
+                    kBox.setGravity(Gravity.CENTER);
+                    TextView kv = new TextView(host);
+                    kv.setText(kpis[r][c * 2]);
+                    kv.setTextColor(pal[8]);
+                    kv.setTextSize(13.5f);
+                    kv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    kv.setGravity(Gravity.CENTER);
+                    kBox.addView(kv);
+                    TextView kl = new TextView(host);
+                    kl.setText(kpis[r][c * 2 + 1]);
+                    kl.setTextColor(pal[7]);
+                    kl.setTextSize(8.5f);
+                    kl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    kl.setGravity(Gravity.CENTER);
+                    kBox.addView(kl);
+                    LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                    if (c == 1) klp.leftMargin = (int) (6 * d);
+                    kRow.addView(kBox, klp);
+                }
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = (int) (6 * d);
+                body.addView(kRow, rlp);
+            }
+
+            if ("top".equals(curTab[0])) {
+                body.addView(makeStatsSectionHeader(host, "TOP HITTING FREQUENCIES", d, pal));
+                JSONArray tops = data.optJSONArray("topFreqs");
+                if (tops == null || tops.length() == 0) {
+                    TextView em = new TextView(host);
+                    em.setText("No hits recorded in this range.");
+                    em.setTextColor(pal[7]);
+                    em.setTextSize(10.5f);
+                    body.addView(em);
+                } else {
+                    for (int i = 0; i < tops.length(); i++) {
+                        JSONObject item = tops.optJSONObject(i);
+                        if (item == null) continue;
+                        LinearLayout row = makeStatsBox(host, d, pal, 9, 6);
+                        LinearLayout topLine = new LinearLayout(host);
+                        topLine.setOrientation(LinearLayout.HORIZONTAL);
+                        topLine.setGravity(Gravity.CENTER_VERTICAL);
+                        TextView nmTv = new TextView(host);
+                        String recTag = item.optBoolean("rec", false) ? " [REC]" : "";
+                        nmTv.setText((i + 1) + ". " + item.optString("name", "") + recTag);
+                        nmTv.setTextColor(pal[6]);
+                        nmTv.setTextSize(11f);
+                        nmTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        nmTv.setSingleLine(true);
+                        nmTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                        topLine.addView(nmTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                        TextView cntTv = new TextView(host);
+                        cntTv.setText(item.optInt("real", 0) + " hits");
+                        cntTv.setTextColor(pal[8]);
+                        cntTv.setTextSize(11f);
+                        cntTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        topLine.addView(cntTv);
+                        row.addView(topLine);
+
+                        TextView subTv = new TextView(host);
+                        String pk = String.format(Locale.US, "%02d:00", item.optInt("peakHr", 0));
+                        subTv.setText(item.optString("freq", "") + "  •  " + item.optString("bank", "")
+                                + "  •  >=5s: " + item.optInt("long5", 0)
+                                + "  •  " + formatStatsDuration(item.optInt("realSec", 0))
+                                + "  •  Peak " + pk);
+                        subTv.setTextColor(pal[7]);
+                        subTv.setTextSize(9f);
+                        subTv.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                        row.addView(subTv);
+
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        lp.bottomMargin = (int) (5 * d);
+                        body.addView(row, lp);
+                    }
+                }
+
+                body.addView(makeStatsSectionHeader(host, "ACTIVITY BY BANK", d, pal));
+                JSONArray banks = data.optJSONArray("banks");
+                if (banks != null) {
+                    int maxBank = 1;
+                    for (int i = 0; i < banks.length(); i++) {
+                        JSONObject b = banks.optJSONObject(i);
+                        if (b != null && b.optInt("real", 0) > maxBank) maxBank = b.optInt("real", 0);
+                    }
+                    LinearLayout bCard = makeStatsBox(host, d, pal, 9, 7);
+                    for (int i = 0; i < banks.length(); i++) {
+                        JSONObject b = banks.optJSONObject(i);
+                        if (b == null) continue;
+                        int realB = b.optInt("real", 0);
+                        LinearLayout brow = new LinearLayout(host);
+                        brow.setOrientation(LinearLayout.HORIZONTAL);
+                        brow.setGravity(Gravity.CENTER_VERTICAL);
+                        TextView bl = new TextView(host);
+                        bl.setText(b.optString("slot", "") + " " + b.optString("name", ""));
+                        bl.setTextColor(pal[6]);
+                        bl.setTextSize(9.5f);
+                        bl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        brow.addView(bl, new LinearLayout.LayoutParams((int) (66 * d), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+                        FrameLayout track = new FrameLayout(host);
+                        GradientDrawable trBg = new GradientDrawable();
+                        trBg.setColor(Color.parseColor("#18202c"));
+                        trBg.setCornerRadius(3 * d);
+                        track.setBackground(trBg);
+                        View fill = new View(host);
+                        GradientDrawable flBg = new GradientDrawable();
+                        flBg.setColor(pal[8]);
+                        flBg.setCornerRadius(3 * d);
+                        fill.setBackground(flBg);
+                        float frac = Math.max(realB > 0 ? 0.04f : 0f, realB / (float) maxBank);
+                        LinearLayout fillWrap = new LinearLayout(host);
+                        fillWrap.setOrientation(LinearLayout.HORIZONTAL);
+                        fillWrap.addView(fill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, frac));
+                        if (frac < 1f) fillWrap.addView(new View(host), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f - frac));
+                        track.addView(fillWrap, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(0, (int) (8 * d), 1f);
+                        trLp.leftMargin = (int) (4 * d);
+                        trLp.rightMargin = (int) (6 * d);
+                        brow.addView(track, trLp);
+
+                        TextView br = new TextView(host);
+                        br.setText(realB + " (" + b.optInt("channelsHit", 0) + "/" + b.optInt("channelsActive", 0) + ")");
+                        br.setTextColor(pal[7]);
+                        br.setTextSize(9f);
+                        br.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                        br.setGravity(Gravity.END);
+                        brow.addView(br, new LinearLayout.LayoutParams((int) (82 * d), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+                        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        if (i > 0) rowLp.topMargin = (int) (5 * d);
+                        bCard.addView(brow, rowLp);
+                    }
+                    body.addView(bCard);
+                }
+            } else if ("hours".equals(curTab[0])) {
+                int pkHr = sm.optInt("peakHour", 0);
+                int pkHits = sm.optInt("peakHourHits", 0);
+                body.addView(makeStatsSectionHeader(host,
+                        String.format(Locale.US, "24-HOUR ACTIVITY (PEAK %02d:00 // %d HITS)", pkHr, pkHits), d, pal));
+                JSONArray hrs = data.optJSONArray("hourly");
+                int maxH = 1;
+                if (hrs != null) {
+                    for (int h = 0; h < hrs.length(); h++) {
+                        int v = hrs.optInt(h, 0);
+                        if (v > maxH) maxH = v;
+                    }
+                }
+                LinearLayout chartBox = makeStatsBox(host, d, pal, 6, 8);
+                LinearLayout barsRow = new LinearLayout(host);
+                barsRow.setOrientation(LinearLayout.HORIZONTAL);
+                barsRow.setGravity(Gravity.BOTTOM);
+                int barAreaH = (int) (96 * d);
+                for (int h = 0; h < 24; h++) {
+                    int v = (hrs != null && h < hrs.length()) ? hrs.optInt(h, 0) : 0;
+                    int bh = Math.max((int) (2 * d), Math.round((v / (float) maxH) * barAreaH));
+                    View bar = new View(host);
+                    GradientDrawable bgd = new GradientDrawable();
+                    bgd.setCornerRadius(2 * d);
+                    bgd.setColor(v > 0 && v == maxH ? Color.parseColor("#4ade80") : pal[8]);
+                    bar.setBackground(bgd);
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, bh, 1f);
+                    blp.leftMargin = (int) (1 * d);
+                    blp.rightMargin = (int) (1 * d);
+                    barsRow.addView(bar, blp);
+                }
+                chartBox.addView(barsRow, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, barAreaH));
+
+                LinearLayout lblRow = new LinearLayout(host);
+                lblRow.setOrientation(LinearLayout.HORIZONTAL);
+                for (int h = 0; h < 24; h += 3) {
+                    TextView hl = new TextView(host);
+                    hl.setText(String.format(Locale.US, "%02d", h));
+                    hl.setTextColor(pal[7]);
+                    hl.setTextSize(8f);
+                    hl.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                    lblRow.addView(hl, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                }
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                llp.topMargin = (int) (4 * d);
+                chartBox.addView(lblRow, llp);
+                body.addView(chartBox);
+
+                body.addView(makeStatsSectionHeader(host, "TOP CHANNEL BY TIME OF DAY", d, pal));
+                JSONArray blocks = data.optJSONArray("timeBlocks");
+                if (blocks != null) {
+                    for (int i = 0; i < blocks.length(); i++) {
+                        JSONObject blk = blocks.optJSONObject(i);
+                        if (blk == null) continue;
+                        LinearLayout bBox = makeStatsBox(host, d, pal, 9, 7);
+                        LinearLayout bTop = new LinearLayout(host);
+                        bTop.setOrientation(LinearLayout.HORIZONTAL);
+                        TextView bL = new TextView(host);
+                        bL.setText(blk.optString("label", "") + " (" + blk.optString("span", "") + ")");
+                        bL.setTextColor(pal[8]);
+                        bL.setTextSize(10.5f);
+                        bL.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        bTop.addView(bL, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                        TextView bR = new TextView(host);
+                        bR.setText(blk.optInt("real", 0) + " hits");
+                        bR.setTextColor(pal[6]);
+                        bR.setTextSize(10.5f);
+                        bR.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        bTop.addView(bR);
+                        bBox.addView(bTop);
+
+                        TextView bSub = new TextView(host);
+                        String tf = blk.optString("topFreq", "");
+                        bSub.setText("Top: " + blk.optString("topName", "None")
+                                + (tf.isEmpty() ? "" : " (" + tf + ", " + blk.optInt("topHits", 0) + " hits)"));
+                        bSub.setTextColor(pal[7]);
+                        bSub.setTextSize(9.5f);
+                        bSub.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                        bBox.addView(bSub);
+
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        lp.bottomMargin = (int) (5 * d);
+                        body.addView(bBox, lp);
+                    }
+                }
+            } else if ("noisy".equals(curTab[0])) {
+                JSONArray tips = data.optJSONArray("tips");
+                if (tips != null && tips.length() > 0) {
+                    body.addView(makeStatsSectionHeader(host, "DATABASE TUNING TIPS", d, pal));
+                    for (int i = 0; i < tips.length(); i++) {
+                        TextView tTv = new TextView(host);
+                        tTv.setText("• " + tips.optString(i, ""));
+                        tTv.setTextColor(Color.parseColor("#fde68a"));
+                        tTv.setTextSize(9.5f);
+                        tTv.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                        tTv.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d));
+                        GradientDrawable tgd = new GradientDrawable();
+                        tgd.setColor(Color.parseColor("#29200a"));
+                        tgd.setCornerRadius(7 * d);
+                        tgd.setStroke((int) Math.max(1, 1 * d), Color.parseColor("#b45309"));
+                        tTv.setBackground(tgd);
+                        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        tlp.bottomMargin = (int) (5 * d);
+                        body.addView(tTv, tlp);
+                    }
+                }
+                body.addView(makeStatsSectionHeader(host, "NOISY / SCAN-WASTING CHANNELS", d, pal));
+                JSONArray noisy = data.optJSONArray("noisy");
+                if (noisy == null || noisy.length() == 0) {
+                    TextView em = new TextView(host);
+                    em.setText("No noisy channels flagged in this timeframe.");
+                    em.setTextColor(pal[7]);
+                    em.setTextSize(10.5f);
+                    body.addView(em);
+                } else {
+                    for (int i = 0; i < noisy.length(); i++) {
+                        JSONObject item = noisy.optJSONObject(i);
+                        if (item == null) continue;
+                        LinearLayout nBox = makeStatsBox(host, d, pal, 9, 6);
+                        LinearLayout topL = new LinearLayout(host);
+                        topL.setOrientation(LinearLayout.HORIZONTAL);
+                        TextView nm = new TextView(host);
+                        nm.setText("CH" + item.optString("ch", "") + " " + item.optString("name", ""));
+                        nm.setTextColor(pal[6]);
+                        nm.setTextSize(10.5f);
+                        nm.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        nm.setSingleLine(true);
+                        nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                        topL.addView(nm, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                        TextView pct = new TextView(host);
+                        pct.setText(item.optInt("deadPct", 0) + "% dead");
+                        pct.setTextColor(Color.parseColor("#f87171"));
+                        pct.setTextSize(10.5f);
+                        pct.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        topL.addView(pct);
+                        nBox.addView(topL);
+
+                        TextView sub = new TextView(host);
+                        sub.setText(item.optString("freq", "") + " • " + item.optString("bank", "")
+                                + " • Dead: " + item.optInt("dead", 0)
+                                + " • Real: " + item.optInt("real", 0)
+                                + " (>=5s: " + item.optInt("long5", 0) + ")"
+                                + " • Lost: " + item.optDouble("wastedMin", 0.0) + "m");
+                        sub.setTextColor(pal[7]);
+                        sub.setTextSize(9f);
+                        sub.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                        nBox.addView(sub);
+
+                        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        nlp.bottomMargin = (int) (5 * d);
+                        body.addView(nBox, nlp);
+                    }
+                }
+            } else {
+                body.addView(makeStatsSectionHeader(host, "SILENT ACTIVE CHANNELS (0 REAL HITS)", d, pal));
+                JSONArray silent = data.optJSONArray("silent");
+                if (silent == null || silent.length() == 0) {
+                    TextView em = new TextView(host);
+                    em.setText("Every active channel received at least 1 hit in this range!");
+                    em.setTextColor(pal[7]);
+                    em.setTextSize(10.5f);
+                    body.addView(em);
+                } else {
+                    for (int i = 0; i < silent.length(); i++) {
+                        JSONObject grp = silent.optJSONObject(i);
+                        if (grp == null) continue;
+                        LinearLayout gBox = makeStatsBox(host, d, pal, 9, 7);
+                        TextView gh = new TextView(host);
+                        gh.setText(grp.optString("bank", "") + "  —  " + grp.optInt("count", 0) + " silent");
+                        gh.setTextColor(pal[8]);
+                        gh.setTextSize(10.5f);
+                        gh.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        gBox.addView(gh);
+
+                        JSONArray chs = grp.optJSONArray("channels");
+                        StringBuilder sb = new StringBuilder();
+                        if (chs != null) {
+                            for (int j = 0; j < chs.length(); j++) {
+                                JSONObject ch = chs.optJSONObject(j);
+                                if (ch == null) continue;
+                                if (j > 0) sb.append("\n");
+                                sb.append("CH").append(ch.optString("ch", ""))
+                                  .append(" ").append(ch.optString("name", ""))
+                                  .append(" (").append(ch.optString("freq", "")).append(")");
+                                int dd = ch.optInt("dead", 0);
+                                if (dd > 0) sb.append(" [").append(dd).append(" dead]");
+                            }
+                        }
+                        TextView listTv = new TextView(host);
+                        listTv.setText(sb.toString());
+                        listTv.setTextColor(pal[7]);
+                        listTv.setTextSize(9.2f);
+                        listTv.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                        listTv.setLineSpacing(2 * d, 1.0f);
+                        LinearLayout.LayoutParams ltvLp = new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        ltvLp.topMargin = (int) (4 * d);
+                        gBox.addView(listTv, ltvLp);
+
+                        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        glp.bottomMargin = (int) (6 * d);
+                        body.addView(gBox, glp);
+                    }
+                }
+            }
+            scroll.scrollTo(0, 0);
+        };
+
+        final Runnable fetchStats = () -> {
+            final int mySeq = ++reqSeq[0];
+            final int daysArg = curDays[0];
+            curJson[0] = null;
+            spanTv.setText("Loading " + (daysArg == 1 ? "TODAY" : (daysArg == 7 ? "7 DAYS" : "ALL TIME")) + " stats...");
+            renderBody.run();
+            final String hostIp = resolveStatsApiHost();
+            if (hostIp.isEmpty()) {
+                spanTv.setText("No server URL configured.");
+                return;
+            }
+            executor.execute(() -> {
+                HttpURLConnection c = null;
+                try {
+                    URL u = new URL("http://" + hostIp + ":5055/api/stats?days=" + daysArg);
+                    c = (HttpURLConnection) u.openConnection();
+                    c.setConnectTimeout(3500);
+                    c.setReadTimeout(daysArg == 0 ? 12000 : 6500);
+                    c.setUseCaches(false);
+                    c.setRequestMethod("GET");
+                    int code = c.getResponseCode();
+                    if (code >= 200 && code < 400) {
+                        StringBuilder sb = new StringBuilder();
+                        try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+                            String ln;
+                            while ((ln = br.readLine()) != null) sb.append(ln);
+                        }
+                        final JSONObject parsed = new JSONObject(sb.toString());
+                        mainHandler.post(() -> {
+                            if (mySeq != reqSeq[0] || !dialog.isShowing()) return;
+                            curJson[0] = parsed;
+                            renderBody.run();
+                        });
+                    } else {
+                        final int fc = code;
+                        mainHandler.post(() -> {
+                            if (mySeq != reqSeq[0] || !dialog.isShowing()) return;
+                            spanTv.setText("Stats server returned HTTP " + fc);
+                        });
+                    }
+                } catch (Exception ex) {
+                    final String em = ex.getMessage() != null ? ex.getMessage() : "Unreachable";
+                    mainHandler.post(() -> {
+                        if (mySeq != reqSeq[0] || !dialog.isShowing()) return;
+                        spanTv.setText("Could not reach :5055/api/stats (" + em + ")");
+                    });
+                } finally {
+                    if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
+                }
+            });
+        };
+
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            rangeBtns[i].setOnClickListener(v -> {
+                curDays[0] = rangeVals[idx];
+                for (int j = 0; j < 3; j++) styleStatsPillBtn(rangeBtns[j], d, pal, j == idx);
+                fetchStats.run();
+            });
+        }
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            tabBtns[i].setOnClickListener(v -> {
+                curTab[0] = tabKeys[idx];
+                for (int j = 0; j < 4; j++) styleStatsPillBtn(tabBtns[j], d, pal, j == idx);
+                renderBody.run();
+            });
+        }
+
+        dialog.show();
+        fetchStats.run();
     }
 
     private void showSetupDialog(boolean isFirstRun) {
