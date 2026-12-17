@@ -1458,8 +1458,8 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      '.filter-row-archive, .archive-del-bar, .radio-crud-bar{height:27px!important;gap:5px!important;}' +\n");
         js.append("    '}' +\n");
         js.append("    '#playlist-box{overflow-y:scroll!important;-webkit-overflow-scrolling:touch!important;touch-action:pan-y!important;overscroll-behavior:contain!important;}' +\n");
-        js.append("    '.screen-log-header{grid-template-columns:16px 49px 49px 50px 34px minmax(0,1fr) 22px!important;gap:3px!important;padding:3px 4px!important;font-size:8.5px!important;letter-spacing:-0.2px!important;align-items:center!important;}' +\n");
-        js.append("    '.rec-row{grid-template-columns:16px 49px 49px 50px 34px minmax(0,1fr) 22px!important;gap:3px!important;padding:4.5px 4px!important;font-size:9px!important;letter-spacing:-0.25px!important;align-items:center!important;touch-action:pan-y!important;}' +\n");
+        js.append("    '.screen-log-header{grid-template-columns:16px 48px 48px 50px 34px minmax(0,1fr) 22px!important;gap:6px!important;padding:3px 4px!important;font-size:8.5px!important;letter-spacing:-0.2px!important;align-items:center!important;}' +\n");
+        js.append("    '.rec-row{grid-template-columns:16px 48px 48px 50px 34px minmax(0,1fr) 22px!important;gap:6px!important;padding:4.5px 4px!important;font-size:9px!important;letter-spacing:-0.25px!important;align-items:center!important;touch-action:pan-y!important;}' +\n");
         js.append("    '.rec-row > span:nth-of-type(-n+4){overflow:visible!important;text-overflow:clip!important;white-space:nowrap!important;}' +\n");
         js.append("    '.rec-chk, #mob-sel-all{width:14px!important;height:14px!important;margin:0!important;accent-color:var(--log-text,#38bdf8)!important;cursor:pointer!important;}' +\n");
         js.append("    '.rec-del-btn{background:#b91c1c!important;border:1px solid #7f1d1d!important;color:#fff!important;border-radius:4px!important;width:22px!important;height:20px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;font-size:11px!important;font-weight:900!important;padding:0!important;line-height:1!important;cursor:pointer!important;box-shadow:0 1px 2px rgba(0,0,0,0.35)!important;}' +\n");
@@ -3046,9 +3046,10 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      } else if (dbMatch && dbMatch.lockedOut) {\n");
         js.append("        dbBadge = '<span class=\"db-lo-tag\">L/O</span>';\n");
         js.append("      }\n");
+        js.append("      var shortDate = String(r.ukDate || '').replace(/^(\\d{2}-\\d{2}-)20(\\d{2})$/, '$1$2');\n");
         js.append("      html += '<div class=\"rec-row ' + cls + '\" data-idx=\"' + i + '\">' +\n");
         js.append("        '<input type=\"checkbox\" class=\"rec-chk\" data-k=\"' + discEsc(rk) + '\"' + (isChk ? ' checked' : '') + '>' +\n");
-        js.append("        '<span>' + r.ukDate + '</span><span>' + r.timeStr + '</span><span>' + r.freq + '</span><span>' + r.dur + '</span>' +\n");
+        js.append("        '<span>' + shortDate + '</span><span>' + r.timeStr + '</span><span>' + r.freq + '</span><span>' + r.dur + '</span>' +\n");
         js.append("        '<span title=\"' + discEsc(r.name) + '\">' + dbBadge + discEsc(r.name) + '</span>' +\n");
         js.append("        '<button type=\"button\" class=\"rec-del-btn\" data-idx=\"' + i + '\" title=\"Delete\">&#10005;</button>' +\n");
         js.append("        trHtml + '</div>';\n");
