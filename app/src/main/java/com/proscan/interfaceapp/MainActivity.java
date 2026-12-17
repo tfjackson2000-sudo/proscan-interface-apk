@@ -190,16 +190,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     public static void markArchiveSeenNowStatic(SharedPreferences sp) {
-        long nowSec = System.currentTimeMillis() / 1000L;
-        if (sp != null) sp.edit().putLong("last_archive_seen_ts", nowSec).apply();
+        /* Badge now reflects total remaining Archive recordings until deleted — refresh immediately */
         MainActivity inst = sActiveMainInstance;
         if (inst != null) {
-            inst.unreadArchiveCount = 0;
-            inst.mainHandler.post(() -> {
-                if (inst.webView != null) {
-                    inst.webView.evaluateJavascript("try{if(window.__updateArchiveBadge)window.__updateArchiveBadge(0);}catch(e){}", null);
-                }
-            });
+            inst.checkConnectionHealthAsync(true);
         }
     }
 
@@ -1799,18 +1793,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                             recMsg = jo.optString("recordingAlertMsg", "");
                             JSONObject bn = jo.optJSONObject("bankNames");
                             if (bn != null && bn.length() > 0) bankJson = bn.toString();
-                            JSONArray mtimes = jo.optJSONArray("recMtimes");
-                            if (mtimes != null) {
-                                long seenTs = prefs.getLong("last_archive_seen_ts", 0L);
-                                if (seenTs <= 0L) {
-                                    seenTs = System.currentTimeMillis() / 1000L;
-                                    prefs.edit().putLong("last_archive_seen_ts", seenTs).apply();
+                            int rc = jo.optInt("recCount", -1);
+                            if (rc >= 0) {
+                                unreadRecs = rc;
+                            } else {
+                                JSONArray mtimes = jo.optJSONArray("recMtimes");
+                                if (mtimes != null) {
+                                    unreadRecs = mtimes.length();
                                 }
-                                int cnt = 0;
-                                for (int i = 0; i < mtimes.length(); i++) {
-                                    if (mtimes.optLong(i, 0L) > seenTs) cnt++;
-                                }
-                                unreadRecs = cnt;
                             }
                         } catch (Exception ignored) {}
                     } else if (code == 404) {
@@ -3110,7 +3100,6 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         @JavascriptInterface
         public void openArchivePlayer() {
-            markArchiveSeenNowStatic(prefs);
             openPlayerActivityMode("archive");
         }
 
@@ -6741,7 +6730,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     "}catch(e){}",
                     null
             );
-            checkConnectionHealthAsync(false);
+            checkConnectionHealthAsync(true);
         }
     }
 
