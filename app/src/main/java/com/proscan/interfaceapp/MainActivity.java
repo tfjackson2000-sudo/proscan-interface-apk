@@ -5722,16 +5722,16 @@ public class MainActivity extends Activity implements SensorEventListener {
         rRowLp.bottomMargin = (int) (6 * d);
         card.addView(rangeRow, rRowLp);
 
-        // Tab pills: TOP | HOURS | NOISY | SILENT
-        final String[] tabKeys = new String[]{"top", "hours", "noisy", "silent"};
-        final String[] tabLabels = new String[]{"TOP", "HOURS", "NOISY", "SILENT"};
-        final Button[] tabBtns = new Button[4];
+        // Tab pills: SUMMARY | TOP | HOURS | NOISY | SILENT
+        final String[] tabKeys = new String[]{"summary", "top", "hours", "noisy", "silent"};
+        final String[] tabLabels = new String[]{"SUM", "TOP", "HRS", "NOISY", "QUIET"};
+        final Button[] tabBtns = new Button[5];
         LinearLayout tabRow = new LinearLayout(host);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             tabBtns[i] = makeStatsPillBtn(host, tabLabels[i], d, pal, i == 0);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = (int) (4 * d);
+            if (i > 0) lp.leftMargin = (int) (3 * d);
             tabRow.addView(tabBtns[i], lp);
         }
         LinearLayout.LayoutParams tRowLp = new LinearLayout.LayoutParams(
@@ -5757,7 +5757,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         card.addView(closeBtn, closeLp);
 
         final int[] curDays = new int[]{7};
-        final String[] curTab = new String[]{"top"};
+        final String[] curTab = new String[]{"summary"};
         final JSONObject[] curJson = new JSONObject[]{null};
         final int[] reqSeq = new int[]{0};
 
@@ -5779,13 +5779,19 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (sm == null) sm = new JSONObject();
             String span = data.optString("rangeLabel", "") + "  //  " + data.optString("dateSpan", "");
             spanTv.setText(span);
+            double spanHrs = data.optDouble("spanHours", 24.0);
+            int daysSeen = data.optInt("daysSeen", 1);
+            String spanWords = data.optInt("days", 7) == 1
+                    ? (spanHrs + "h today")
+                    : (daysSeen + " days (" + Math.round(spanHrs) + "h)");
+            String pkHrStr = String.format(Locale.US, "%02d:00", sm.optInt("peakHour", 0));
 
-            // 2x2 KPI Summary Strip
+            // 2x2 Plain-English Headline KPI Strip
             String[][] kpis = new String[][]{
-                    {String.format(Locale.US, "%,d", sm.optInt("realHits", 0)), "REAL HITS",
+                    {String.format(Locale.US, "%,d", sm.optInt("realHits", 0)), "VOICE CALLS",
                      formatStatsDuration(sm.optInt("realSec", 0)), "VOICE AIRTIME"},
-                    {sm.optInt("hitDbCount", 0) + "/" + sm.optInt("activeDbCount", 0), "ACTIVE CHS HIT",
-                     sm.optInt("noisePct", 0) + "%", "DEAD BURST RATIO"}
+                    {sm.optInt("hitDbCount", 0) + " / " + sm.optInt("activeDbCount", 0), "CHANNELS HEARD",
+                     pkHrStr, "BUSIEST HR (" + sm.optInt("peakHourHits", 0) + ")"}
             };
             for (int r = 0; r < 2; r++) {
                 LinearLayout kRow = new LinearLayout(host);
@@ -5803,7 +5809,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     TextView kl = new TextView(host);
                     kl.setText(kpis[r][c * 2 + 1]);
                     kl.setTextColor(pal[7]);
-                    kl.setTextSize(8.5f);
+                    kl.setTextSize(8.2f);
                     kl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
                     kl.setGravity(Gravity.CENTER);
                     kBox.addView(kl);
@@ -5817,7 +5823,79 @@ public class MainActivity extends Activity implements SensorEventListener {
                 body.addView(kRow, rlp);
             }
 
-            if ("top".equals(curTab[0])) {
+            if ("summary".equals(curTab[0])) {
+                body.addView(makeStatsSectionHeader(host, "HEADLINE HIGHLIGHTS", d, pal));
+                JSONArray tops = data.optJSONArray("topFreqs");
+                JSONObject top1 = (tops != null && tops.length() > 0) ? tops.optJSONObject(0) : null;
+                JSONArray blocks = data.optJSONArray("timeBlocks");
+                JSONObject bestBlk = null;
+                if (blocks != null) {
+                    for (int i = 0; i < blocks.length(); i++) {
+                        JSONObject b = blocks.optJSONObject(i);
+                        if (b != null && (bestBlk == null || b.optInt("real", 0) > bestBlk.optInt("real", 0))) bestBlk = b;
+                    }
+                }
+                JSONArray banks = data.optJSONArray("banks");
+                JSONObject bestBank = null;
+                if (banks != null) {
+                    for (int i = 0; i < banks.length(); i++) {
+                        JSONObject b = banks.optJSONObject(i);
+                        if (b != null && (bestBank == null || b.optInt("real", 0) > bestBank.optInt("real", 0))) bestBank = b;
+                    }
+                }
+                JSONArray noisyArr = data.optJSONArray("noisy");
+                JSONObject noisy1 = (noisyArr != null && noisyArr.length() > 0) ? noisyArr.optJSONObject(0) : null;
+
+                String[][] hlCards = new String[][]{
+                        {"#1 MOST ACTIVE CHANNEL",
+                         top1 != null ? (top1.optString("name", "") + " (" + top1.optString("freq", "") + ")") : "None yet",
+                         top1 != null ? (String.format(Locale.US, "%,d calls (%d >=5s) • %s • peaks %02d:00",
+                                 top1.optInt("real", 0), top1.optInt("long5", 0),
+                                 formatStatsDuration(top1.optInt("realSec", 0)), top1.optInt("peakHr", 0))) : ""},
+                        {"BUSIEST TIME OF DAY",
+                         bestBlk != null ? (bestBlk.optString("label", "") + " (" + bestBlk.optString("span", "") + ")") : "None yet",
+                         bestBlk != null ? (String.format(Locale.US, "%,d calls • top: %s (%d)",
+                                 bestBlk.optInt("real", 0), bestBlk.optString("topName", ""), bestBlk.optInt("topHits", 0))) : ""},
+                        {"BUSIEST BANK",
+                         bestBank != null ? ("Bank " + bestBank.optString("slot", "") + " — " + bestBank.optString("name", "")) : "None yet",
+                         bestBank != null ? (String.format(Locale.US, "%,d calls across %d/%d active channels",
+                                 bestBank.optInt("real", 0), bestBank.optInt("channelsHit", 0), bestBank.optInt("channelsActive", 0))) : ""},
+                        {"BIGGEST BRIEF-STOP DRAIN",
+                         noisy1 != null ? (noisy1.optString("name", "") + " (" + noisy1.optString("freq", "") + ")") : "None flagged",
+                         noisy1 != null ? (String.format(Locale.US, "%,d tiny ~%.1fs stops (~%.1fm over %s) vs %d voice calls",
+                                 noisy1.optInt("dead", 0), noisy1.optDouble("avgStopSec", 1.0),
+                                 noisy1.optDouble("wastedMin", 0.0), spanWords, noisy1.optInt("real", 0))) : "Scan loop is running clean!"}
+                };
+                for (int i = 0; i < hlCards.length; i++) {
+                    LinearLayout hb = makeStatsBox(host, d, pal, 9, 7);
+                    TextView hl = new TextView(host);
+                    hl.setText(hlCards[i][0]);
+                    hl.setTextColor(pal[8]);
+                    hl.setTextSize(8.8f);
+                    hl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    hb.addView(hl);
+
+                    TextView hm = new TextView(host);
+                    hm.setText(hlCards[i][1]);
+                    hm.setTextColor(i == 3 && noisy1 != null ? Color.parseColor("#fca5a5") : pal[6]);
+                    hm.setTextSize(11.5f);
+                    hm.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    hb.addView(hm);
+
+                    if (!hlCards[i][2].isEmpty()) {
+                        TextView hs = new TextView(host);
+                        hs.setText(hlCards[i][2]);
+                        hs.setTextColor(pal[7]);
+                        hs.setTextSize(9.2f);
+                        hs.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                        hb.addView(hs);
+                    }
+                    LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    hlp.bottomMargin = (int) (6 * d);
+                    body.addView(hb, hlp);
+                }
+            } else if ("top".equals(curTab[0])) {
                 body.addView(makeStatsSectionHeader(host, "TOP HITTING FREQUENCIES", d, pal));
                 JSONArray tops = data.optJSONArray("topFreqs");
                 if (tops == null || tops.length() == 0) {
@@ -6039,7 +6117,17 @@ public class MainActivity extends Activity implements SensorEventListener {
                         body.addView(tTv, tlp);
                     }
                 }
-                body.addView(makeStatsSectionHeader(host, "NOISY / SCAN-WASTING CHANNELS", d, pal));
+                body.addView(makeStatsSectionHeader(host, "FREQUENT BRIEF IDLE STOPS", d, pal));
+                TextView noteTv = new TextView(host);
+                noteTv.setText("Brief ~1-2s idle/DMR bursts (not continuous silence). Total time = all tiny stops added up over " + spanWords + ".");
+                noteTv.setTextColor(pal[7]);
+                noteTv.setTextSize(9f);
+                noteTv.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                noteTv.setPadding((int) (8 * d), (int) (5 * d), (int) (8 * d), (int) (5 * d));
+                LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                noteLp.bottomMargin = (int) (6 * d);
+                body.addView(noteTv, noteLp);
                 JSONArray noisy = data.optJSONArray("noisy");
                 if (noisy == null || noisy.length() == 0) {
                     TextView em = new TextView(host);
@@ -6064,7 +6152,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         topL.addView(nm, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
                         TextView pct = new TextView(host);
-                        pct.setText(item.optInt("deadPct", 0) + "% dead");
+                        pct.setText(String.format(Locale.US, "%,d stops", item.optInt("dead", 0)));
                         pct.setTextColor(Color.parseColor("#f87171"));
                         pct.setTextSize(10.5f);
                         pct.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
@@ -6072,11 +6160,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                         nBox.addView(topL);
 
                         TextView sub = new TextView(host);
-                        sub.setText(item.optString("freq", "") + " • " + item.optString("bank", "")
-                                + " • Dead: " + item.optInt("dead", 0)
-                                + " • Real: " + item.optInt("real", 0)
-                                + " (>=5s: " + item.optInt("long5", 0) + ")"
-                                + " • Lost: " + item.optDouble("wastedMin", 0.0) + "m");
+                        sub.setText(String.format(Locale.US, "%s • %s • ~%.1fs each (~%.1fm over %s)\nVoice calls: %d (%d >=5s)",
+                                item.optString("freq", ""), item.optString("bank", ""),
+                                item.optDouble("avgStopSec", 1.0), item.optDouble("wastedMin", 0.0), spanWords,
+                                item.optInt("real", 0), item.optInt("long5", 0)));
                         sub.setTextColor(pal[7]);
                         sub.setTextSize(9f);
                         sub.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
@@ -6204,11 +6291,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                 fetchStats.run();
             });
         }
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             final int idx = i;
             tabBtns[i].setOnClickListener(v -> {
                 curTab[0] = tabKeys[idx];
-                for (int j = 0; j < 4; j++) styleStatsPillBtn(tabBtns[j], d, pal, j == idx);
+                for (int j = 0; j < 5; j++) styleStatsPillBtn(tabBtns[j], d, pal, j == idx);
                 renderBody.run();
             });
         }
