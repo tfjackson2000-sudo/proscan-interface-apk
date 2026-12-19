@@ -1471,7 +1471,10 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    '.rec-row.playing, .rec-row.playing.selected{background:var(--log-text)!important;color:var(--display-bg)!important;font-weight:800!important;border-radius:3px!important;outline:none!important;}' +\n");
         js.append("    '.rec-row.selected:not(.playing){outline:1px dashed var(--log-text,#38bdf8)!important;background:rgba(0,0,0,0.16)!important;color:var(--log-text)!important;font-weight:800!important;}' +\n");
         js.append("    '.radio-grid{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important;padding:8px 6px!important;width:100%!important;}' +\n");
-        js.append("    '.radio-tile{min-height:66px!important;padding:8px 10px!important;border:1.5px solid var(--log-cell-border)!important;border-radius:8px!important;background:rgba(0,0,0,0.14)!important;font-family:\"JetBrains Mono\",monospace!important;font-size:12px!important;font-weight:800!important;color:var(--log-text)!important;display:flex!important;align-items:center!important;justify-content:center!important;text-align:center!important;cursor:pointer!important;touch-action:pan-y!important;word-break:break-word!important;line-height:1.25!important;box-shadow:inset 0 1px 3px rgba(0,0,0,0.35)!important;transition:transform 0.1s ease,background 0.15s ease!important;}' +\n");
+        js.append("    '.radio-tile{min-height:78px!important;padding:7px 8px!important;border:1.5px solid var(--log-cell-border)!important;border-radius:8px!important;background:rgba(0,0,0,0.14)!important;font-family:\"JetBrains Mono\",monospace!important;font-size:11.5px!important;font-weight:800!important;color:var(--log-text)!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:3px!important;text-align:center!important;cursor:pointer!important;touch-action:pan-y!important;word-break:break-word!important;line-height:1.18!important;box-shadow:inset 0 1px 3px rgba(0,0,0,0.35)!important;transition:transform 0.1s ease,background 0.15s ease!important;}' +\n");
+        js.append("    '.rt-name{font-size:11.5px!important;font-weight:900!important;line-height:1.15!important;}' +\n");
+        js.append("    '.rt-now{font-size:8.6px!important;font-weight:700!important;opacity:0.9!important;line-height:1.18!important;max-width:100%!important;display:-webkit-box!important;-webkit-line-clamp:2!important;-webkit-box-orient:vertical!important;overflow:hidden!important;}' +\n");
+        js.append("    '.rt-next{font-size:8px!important;font-weight:600!important;opacity:0.7!important;line-height:1.15!important;max-width:100%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;}' +\n");
         js.append("    '.radio-tile:active{transform:scale(0.97)!important;}' +\n");
         js.append("    '.radio-tile.playing, .radio-tile.playing.selected{background:var(--log-text)!important;color:var(--display-bg)!important;font-weight:900!important;border-color:var(--log-text)!important;box-shadow:0 0 10px rgba(0,0,0,0.5)!important;outline:none!important;}' +\n");
         js.append("    '.radio-tile.selected:not(.playing){outline:2px dashed var(--log-text,#38bdf8)!important;outline-offset:-2px!important;background:rgba(0,0,0,0.28)!important;color:var(--log-text)!important;font-weight:900!important;}' +\n");
@@ -2902,12 +2905,16 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("        box.innerHTML = '<div style=\"padding:24px 14px;text-align:center;opacity:0.65;font-size:11px;font-family:monospace;\">No stations loaded.<br><br>Tap <b>MANAGE</b> below to Add a Station or Load Stations JSON.</div>';\n");
         js.append("        return;\n");
         js.append("      }\n");
+        js.append("      var gMap = window.__radioGuideMap || {};\n");
         js.append("      var rHtml = '<div class=\"radio-grid\">';\n");
         js.append("      for (var j = 0; j < window.__radioStations.length; j++) {\n");
         js.append("        var st = window.__radioStations[j];\n");
         js.append("        var isPl = (st.url === window.__activeRadioUrl && isPlayingNow);\n");
         js.append("        var rCls = (isPl ? 'playing ' : '') + (j === window.__radioIdx ? 'selected' : '');\n");
-        js.append("        rHtml += '<div class=\"radio-tile ' + rCls + '\" data-ridx=\"' + j + '\" title=\"' + st.name + '\">' + st.name + '</div>';\n");
+        js.append("        var gi = gMap[st.name] || null;\n");
+        js.append("        var nowH = (gi && gi.now) ? ('<span class=\"rt-now\">NOW: ' + discEsc(gi.now) + '</span>') : '';\n");
+        js.append("        var nxtH = (gi && gi.next) ? ('<span class=\"rt-next\">' + (gi.nextTime ? (discEsc(gi.nextTime) + ': ') : 'NEXT: ') + discEsc(gi.next) + '</span>') : '';\n");
+        js.append("        rHtml += '<div class=\"radio-tile ' + rCls + '\" data-ridx=\"' + j + '\" title=\"' + discEsc(st.name) + '\"><span class=\"rt-name\">' + discEsc(st.name) + '</span>' + nowH + nxtH + '</div>';\n");
         js.append("      }\n");
         js.append("      rHtml += '</div>';\n");
         js.append("      box.innerHTML = rHtml; box.scrollTop = prevScroll;\n");
@@ -2918,6 +2925,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("          window.playRadioStationIndex(idx);\n");
         js.append("        });\n");
         js.append("      });\n");
+        js.append("      if (window.__requestRadioGuideRefresh) window.__requestRadioGuideRefresh(false);\n");
         js.append("      return;\n");
         js.append("    }\n");
 
@@ -3185,6 +3193,28 @@ public class PlayerActivity extends Activity implements SensorEventListener {
 
         js.append("  var sBox = document.getElementById('search-box');\n");
         js.append("  if (sBox) sBox.addEventListener('input', function() { window.renderPlaylist(); });\n");
+        js.append("  window.__radioGuideMap = {};\n");
+        js.append("  window.__radioGuideLastMs = 0;\n");
+        js.append("  window.__onNativeRadioGuide = function(jsonStr) {\n");
+        js.append("    try {\n");
+        js.append("      if (jsonStr && jsonStr.length > 2) {\n");
+        js.append("        var parsed = JSON.parse(jsonStr);\n");
+        js.append("        if (parsed && typeof parsed === 'object') {\n");
+        js.append("          window.__radioGuideMap = parsed;\n");
+        js.append("          if (window.__isBroadcastRadioMode && typeof window.renderPlaylist === 'function') window.renderPlaylist();\n");
+        js.append("        }\n");
+        js.append("      }\n");
+        js.append("    } catch(e) {}\n");
+        js.append("  };\n");
+        js.append("  window.__requestRadioGuideRefresh = function(force) {\n");
+        js.append("    var nowM = Date.now();\n");
+        js.append("    if (!force && (nowM - window.__radioGuideLastMs) < 120000) return;\n");
+        js.append("    if (!Array.isArray(window.__radioStations) || !window.__radioStations.length) return;\n");
+        js.append("    window.__radioGuideLastMs = nowM;\n");
+        js.append("    var pipe = window.__radioStations.map(function(s){ return s && s.name ? s.name : ''; }).filter(Boolean).join('|');\n");
+        js.append("    if (window.PlayerBridge && window.PlayerBridge.fetchRadioGuide) window.PlayerBridge.fetchRadioGuide(pipe);\n");
+        js.append("  };\n");
+        js.append("  setInterval(function() { if (window.__isBroadcastRadioMode && window.__requestRadioGuideRefresh) window.__requestRadioGuideRefresh(false); }, 120000);\n");
         js.append("  if (window.PlayerBridge && window.PlayerBridge.fetchDiscoveryMeta) window.PlayerBridge.fetchDiscoveryMeta();\n");
 
         if (openInRadio) {
@@ -3730,6 +3760,37 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                         })
                         .show();
             });
+        }
+
+        @JavascriptInterface
+        public void fetchRadioGuide(final String namesPipe) {
+            new Thread(() -> {
+                try {
+                    String base = serverBaseUrl;
+                    if (base == null || base.isEmpty()) {
+                        base = prefs.getString("local_url", "");
+                        if (base.isEmpty()) base = prefs.getString("tailscale_url", "");
+                    }
+                    String cleanBase = base != null ? base.replaceAll("/+$", "") : "";
+                    String host = "";
+                    if (!cleanBase.isEmpty()) {
+                        try { host = new URL(cleanBase).getHost(); } catch (Exception ignored) {}
+                    }
+                    String guideJson = "";
+                    if (host != null && !host.isEmpty()) {
+                        String q = java.net.URLEncoder.encode(namesPipe != null ? namesPipe : "", "UTF-8");
+                        guideJson = fetchSmallHttpText("http://" + host + ":5055/api/radio-guide?names=" + q, null, 3500, 8500);
+                    }
+                    if (guideJson != null && guideJson.trim().startsWith("{")) {
+                        final String qJson = JSONObject.quote(guideJson);
+                        mainHandler.post(() -> {
+                            if (playerWeb != null) {
+                                playerWeb.evaluateJavascript("if(window.__onNativeRadioGuide)window.__onNativeRadioGuide(" + qJson + ");", null);
+                            }
+                        });
+                    }
+                } catch (Exception ignored) {}
+            }).start();
         }
 
         @JavascriptInterface
