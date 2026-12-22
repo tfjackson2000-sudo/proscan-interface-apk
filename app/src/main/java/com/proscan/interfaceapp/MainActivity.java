@@ -5685,33 +5685,220 @@ public class MainActivity extends Activity implements SensorEventListener {
         showPresetsBackupMenuOn(this);
     }
 
-    private void toggleFastBanks67(final Activity host) {
+    private static final String[] FAST_BANK_ORDER = new String[]{"1","2","3","4","5","6","7","8","9","0"};
+
+    private String getSavedFastBanksCsv() {
+        String raw = (prefs != null) ? prefs.getString("fast_toggle_banks", "6,7") : "6,7";
+        java.util.Set<String> set = new java.util.HashSet<>();
+        if (raw != null) {
+            for (String p : raw.split(",")) {
+                String t = p.trim();
+                if (t.length() == 1 && t.charAt(0) >= '0' && t.charAt(0) <= '9') set.add(t);
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String bk : FAST_BANK_ORDER) {
+            if (set.contains(bk)) {
+                if (sb.length() > 0) sb.append(",");
+                sb.append(bk);
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "6,7";
+    }
+
+    private void syncFastBanksToWebView(final String csv) {
+        final WebView wv = (webView != null) ? webView : sMainWebViewRef;
+        if (wv == null) return;
+        final String qCsv = JSONObject.quote(csv);
+        mainHandler.post(() -> {
+            try {
+                wv.evaluateJavascript(
+                        "try{localStorage.setItem('proscan_fast_banks_v1'," + qCsv + ");if(window.__setFastBanks)window.__setFastBanks(" + qCsv + ");}catch(e){}",
+                        null
+                );
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void toggleConfiguredFastBanks(final Activity host, final String csvOverride) {
+        final String csv = (csvOverride != null && !csvOverride.trim().isEmpty()) ? csvOverride.trim() : getSavedFastBanksCsv();
+        if (prefs != null) prefs.edit().putString("fast_toggle_banks", csv).apply();
         final WebView wv = (webView != null) ? webView : sMainWebViewRef;
         if (wv != null) {
+            final String qCsv = JSONObject.quote(csv);
             mainHandler.post(() -> {
                 try {
                     wv.evaluateJavascript(
                             "try{" +
-                            "if(window.__toggleFastBanks67){window.__toggleFastBanks67();}" +
+                            "localStorage.setItem('proscan_fast_banks_v1'," + qCsv + ");" +
+                            "if(window.__toggleFastBanks){window.__toggleFastBanks(" + qCsv + ".split(','));}" +
                             "else if(!window.__fastBanksBusy&&typeof triggerScannerElement==='function'){" +
-                            "  window.__fastBanksBusy=true;" +
-                            "  triggerScannerElement('ScannerButton15');" +
-                            "  if(typeof showDisplayHud==='function')showDisplayHud('TOGGLING BANK 6 (SU)...',900);" +
-                            "  setTimeout(function(){" +
-                            "    triggerScannerElement('ScannerButton8');" +
-                            "    if(typeof showDisplayHud==='function')showDisplayHud('BANKS 6 (SU) & 7 (DMR) TOGGLED',1700);" +
-                            "    setTimeout(function(){window.__fastBanksBusy=false;},400);" +
-                            "  },950);" +
+                            "  var m={'1':'ScannerButton6','2':'ScannerButton10','3':'ScannerButton14','4':'ScannerButton7','5':'ScannerButton11','6':'ScannerButton15','7':'ScannerButton8','8':'ScannerButton12','9':'ScannerButton16','0':'ScannerButton13'};" +
+                            "  var bks=" + qCsv + ".split(',').filter(function(x){return !!m[x];});" +
+                            "  if(bks.length){" +
+                            "    window.__fastBanksBusy=true;" +
+                            "    (function go(i){" +
+                            "      if(i>=bks.length){if(typeof showDisplayHud==='function')showDisplayHud('BANKS '+bks.join(',')+' TOGGLED',1700);setTimeout(function(){window.__fastBanksBusy=false;},400);return;}" +
+                            "      triggerScannerElement(m[bks[i]]);" +
+                            "      if(typeof showDisplayHud==='function')showDisplayHud('TOGGLING BANK '+bks[i]+' ('+(i+1)+'/'+bks.length+')...',900);" +
+                            "      setTimeout(function(){go(i+1);},950);" +
+                            "    })(0);" +
+                            "  }" +
                             "}" +
                             "}catch(e){}",
                             null
                     );
                 } catch (Exception ignored) {}
             });
-            Toast.makeText(host != null ? host : this, "Toggled Banks 6 (SU) & 7 (DMR)", Toast.LENGTH_SHORT).show();
+            Toast.makeText(host != null ? host : this, "Toggling Banks " + csv, Toast.LENGTH_SHORT).show();
         } else {
             Toast.makeText(host != null ? host : this, "Scanner not connected yet", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void showFastBankGroupDialogOn(final Activity host) {
+        final String skinBase = resolveActiveSkinBaseId();
+        final int[] pal = getActiveSkinPalette(skinBase);
+        final float d = host.getResources().getDisplayMetrics().density;
+        final int gap = (int) (6 * d);
+
+        LinearLayout card = createThemedCardShell(host, "BANK GROUP TOGGLE", "LONG-PRESS SCAN", pal);
+        final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        TextView hint = new TextView(host);
+        hint.setText("Pick which banks toggle together (also used by holding SCAN):");
+        hint.setTextColor(pal[7]);
+        hint.setTextSize(11f);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hintLp.bottomMargin = (int) (10 * d);
+        card.addView(hint, hintLp);
+
+        final Map<String, String> labels = new HashMap<>();
+        labels.put("1", "AIR"); labels.put("2", "POOR"); labels.put("3", "HAM");
+        labels.put("4", "MAR"); labels.put("5", "CLR"); labels.put("6", "SU");
+        labels.put("7", "DMR"); labels.put("8", "PMR"); labels.put("9", "MISC"); labels.put("0", "REC");
+        try {
+            JSONObject bn = new JSONObject(cachedBankNamesJson != null ? cachedBankNamesJson : "{}");
+            for (String bk : FAST_BANK_ORDER) {
+                String raw = bn.optString(bk, "").trim().toUpperCase(Locale.ROOT);
+                if (!raw.isEmpty()) {
+                    if (raw.startsWith("POOR")) labels.put(bk, "POOR");
+                    else if (raw.startsWith("MARINE")) labels.put(bk, "MAR");
+                    else if (raw.startsWith("RECORD")) labels.put(bk, "REC");
+                    else if (raw.startsWith("CLEAR")) labels.put(bk, "CLR");
+                    else labels.put(bk, raw.length() > 5 ? raw.substring(0, 5) : raw);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        final java.util.Set<String> selected = new java.util.HashSet<>();
+        for (String p : getSavedFastBanksCsv().split(",")) {
+            if (!p.trim().isEmpty()) selected.add(p.trim());
+        }
+
+        final Runnable[] styleUpdaters = new Runnable[FAST_BANK_ORDER.length];
+        for (int rowIdx = 0; rowIdx < 2; rowIdx++) {
+            LinearLayout row = new LinearLayout(host);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < 5; col++) {
+                final int idx = rowIdx * 5 + col;
+                final String bk = FAST_BANK_ORDER[idx];
+                final TextView chip = new TextView(host);
+                chip.setGravity(Gravity.CENTER);
+                chip.setText(bk + "\n" + labels.get(bk));
+                chip.setTextSize(10.5f);
+                chip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                chip.setPadding((int) (4 * d), (int) (8 * d), (int) (4 * d), (int) (8 * d));
+                chip.setClickable(true);
+                chip.setFocusable(true);
+                styleUpdaters[idx] = () -> {
+                    boolean on = selected.contains(bk);
+                    GradientDrawable bg = new GradientDrawable(
+                            GradientDrawable.Orientation.TOP_BOTTOM,
+                            on ? new int[]{pal[10], pal[3]} : new int[]{pal[3], pal[4]}
+                    );
+                    bg.setCornerRadius(8 * d);
+                    bg.setStroke((int) Math.max(1, (on ? 1.8f : 1.0f) * d), on ? pal[8] : pal[5]);
+                    chip.setBackground(bg);
+                    chip.setTextColor(on ? pal[8] : pal[7]);
+                };
+                styleUpdaters[idx].run();
+                chip.setOnClickListener(v -> {
+                    if (selected.contains(bk)) selected.remove(bk);
+                    else selected.add(bk);
+                    styleUpdaters[idx].run();
+                });
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (col > 0) clp.leftMargin = gap / 2;
+                if (col < 4) clp.rightMargin = gap / 2;
+                row.addView(chip, clp);
+            }
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = gap;
+            card.addView(row, rlp);
+        }
+
+        final java.util.concurrent.Callable<String> buildCsv = () -> {
+            StringBuilder sb = new StringBuilder();
+            for (String bk : FAST_BANK_ORDER) {
+                if (selected.contains(bk)) {
+                    if (sb.length() > 0) sb.append(",");
+                    sb.append(bk);
+                }
+            }
+            return sb.toString();
+        };
+
+        LinearLayout btnRow = new LinearLayout(host);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button toggleNowBtn = createThemedActionButton(host, "TOGGLE NOW", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        toggleNowBtn.setOnClickListener(v -> {
+            String csv = "";
+            try { csv = buildCsv.call(); } catch (Exception ignored) {}
+            if (csv.isEmpty()) {
+                Toast.makeText(host, "Select at least 1 bank", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            toggleConfiguredFastBanks(host, csv);
+        });
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f);
+        lp1.rightMargin = gap / 2;
+        btnRow.addView(toggleNowBtn, lp1);
+
+        Button saveBtn = createThemedActionButton(host, "SAVE", pal[3], pal[4], pal[5], pal[6], pal[10]);
+        saveBtn.setOnClickListener(v -> {
+            String csv = "";
+            try { csv = buildCsv.call(); } catch (Exception ignored) {}
+            if (csv.isEmpty()) {
+                Toast.makeText(host, "Select at least 1 bank", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (prefs != null) prefs.edit().putString("fast_toggle_banks", csv).apply();
+            syncFastBanksToWebView(csv);
+            dialog.dismiss();
+            Toast.makeText(host, "Saved Bank Group: " + csv, Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
+        lp2.leftMargin = gap / 2;
+        lp2.rightMargin = gap / 2;
+        btnRow.addView(saveBtn, lp2);
+
+        Button cancelBtn = createThemedActionButton(host, "CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        cancelBtn.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f);
+        lp3.leftMargin = gap / 2;
+        btnRow.addView(cancelBtn, lp3);
+
+        LinearLayout.LayoutParams btnRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnRowLp.topMargin = (int) (6 * d);
+        card.addView(btnRow, btnRowLp);
+
+        dialog.show();
     }
 
     private void showPresetsBackupMenuOn(final Activity host) {
@@ -5723,21 +5910,6 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         LinearLayout card = createThemedCardShell(host, "APP TOOLS & BACKUPS", badge, pal);
         final Dialog dialog = createThemedModalDialog(host, card, true);
-
-        LinearLayout fastTile = createThemedTile(
-                host,
-                "FAST / FULL SCAN (BANKS 6 + 7)",
-                "One-tap toggle SU & DMR banks together",
-                pal,
-                v -> {
-                    dialog.dismiss();
-                    toggleFastBanks67(host);
-                }
-        );
-        LinearLayout.LayoutParams fastLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        fastLp.bottomMargin = (int) (8 * d);
-        card.addView(fastTile, fastLp);
 
         String[][] items = new String[][]{
                 {"SCANNER STATS", "Hits, hours & silent"},
@@ -5808,12 +5980,34 @@ public class MainActivity extends Activity implements SensorEventListener {
             card.addView(row, rowLp);
         }
 
+        LinearLayout footerRow = new LinearLayout(host);
+        footerRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        String bankGroupLbl = "BANKS (" + getSavedFastBanksCsv() + ")";
+        Button fastBtn = createThemedActionButton(host, bankGroupLbl, pal[3], pal[4], pal[5], pal[8], pal[10]);
+        fastBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showFastBankGroupDialogOn(host);
+        });
+        fastBtn.setOnLongClickListener(v -> {
+            dialog.dismiss();
+            toggleConfiguredFastBanks(host, null);
+            return true;
+        });
+        LinearLayout.LayoutParams fastLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        fastLp.rightMargin = gap / 2;
+        footerRow.addView(fastBtn, fastLp);
+
         Button closeBtn = createThemedActionButton(host, "CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
         closeBtn.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        closeLp.leftMargin = gap / 2;
+        footerRow.addView(closeBtn, closeLp);
+
+        LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        closeLp.topMargin = (int) (4 * d);
-        card.addView(closeBtn, closeLp);
+        footerLp.topMargin = (int) (4 * d);
+        card.addView(footerRow, footerLp);
 
         dialog.show();
     }
@@ -7038,6 +7232,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     "if(window.__updateScannerConnHud)window.__updateScannerConnHud();" +
                     "if(window.__updateScannerRadioHud)window.__updateScannerRadioHud();" +
                     "if(window.__updateArchiveBadge)window.__updateArchiveBadge(" + unreadArchiveCount + ");" +
+                    "if(window.__setFastBanks)window.__setFastBanks(" + JSONObject.quote(getSavedFastBanksCsv()) + ");" +
                     "}catch(e){}",
                     null
             );
