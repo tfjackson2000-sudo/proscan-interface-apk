@@ -5685,6 +5685,30 @@ public class MainActivity extends Activity implements SensorEventListener {
         showPresetsBackupMenuOn(this);
     }
 
+    private void toggleFastBanks67(final Activity host) {
+        final WebView wv = (webView != null) ? webView : sMainWebViewRef;
+        if (wv != null) {
+            mainHandler.post(() -> {
+                try {
+                    wv.evaluateJavascript(
+                            "try{" +
+                            "if(window.__toggleFastBanks67){window.__toggleFastBanks67();}" +
+                            "else if(typeof triggerScannerElement==='function'){" +
+                            "  triggerScannerElement('ScannerButton15');" +
+                            "  setTimeout(function(){triggerScannerElement('ScannerButton8');},280);" +
+                            "  if(typeof showDisplayHud==='function')showDisplayHud('BANKS 6 (SU) & 7 (DMR) TOGGLED',1700);" +
+                            "}" +
+                            "}catch(e){}",
+                            null
+                    );
+                } catch (Exception ignored) {}
+            });
+            Toast.makeText(host != null ? host : this, "Toggled Banks 6 (SU) & 7 (DMR)", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(host != null ? host : this, "Scanner not connected yet", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void showPresetsBackupMenuOn(final Activity host) {
         final boolean isExternal = (host != this);
         final String skinBase = resolveActiveSkinBaseId();
@@ -5694,6 +5718,21 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         LinearLayout card = createThemedCardShell(host, "APP TOOLS & BACKUPS", badge, pal);
         final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        LinearLayout fastTile = createThemedTile(
+                host,
+                "FAST / FULL SCAN (BANKS 6 + 7)",
+                "One-tap toggle SU & DMR banks together",
+                pal,
+                v -> {
+                    dialog.dismiss();
+                    toggleFastBanks67(host);
+                }
+        );
+        LinearLayout.LayoutParams fastLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fastLp.bottomMargin = (int) (8 * d);
+        card.addView(fastTile, fastLp);
 
         String[][] items = new String[][]{
                 {"SCANNER STATS", "Hits, hours & silent"},
