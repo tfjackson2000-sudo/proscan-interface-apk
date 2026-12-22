@@ -22,6 +22,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.graphics.drawable.RippleDrawable;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -108,6 +109,16 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static volatile MainActivity sActiveMainInstance = null;
     private static volatile boolean sScannerPowerOn = false;
     private static volatile boolean sScannerSoundOn = false;
+    private static final java.util.Set<String> sDeletedNotifStartKeys =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+
+    public static void markRecordingDeletedFromNotif(String startKey) {
+        if (startKey == null || startKey.trim().isEmpty()) return;
+        synchronized (sDeletedNotifStartKeys) {
+            if (sDeletedNotifStartKeys.size() > 200) sDeletedNotifStartKeys.clear();
+            sDeletedNotifStartKeys.add(startKey.trim());
+        }
+    }
 
     public static boolean isScannerPowerOn() { return sScannerPowerOn; }
     public static boolean isScannerSoundOn() { return sScannerSoundOn; }
@@ -952,6 +963,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     private volatile int unreadArchiveCount = 0;
     private volatile String cachedBankNamesJson = "{}";
     private volatile long lastConnHealthCheckMs = 0L;
+    private volatile boolean pendingOpenArchiveFromNotif = false;
+    private final Map<String, String> notifiedRecTranscripts = new HashMap<>();
     private int btTapCount = 0;
     private long lastBtTapEventMs = 0L;
     private boolean globalAppMuted = false;
@@ -1582,8 +1595,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private final Runnable periodicInjector = new Runnable() {
         @Override
         public void run() {
+            int tick = injectorTickCount++;
             if (webView != null) {
-                if ((injectorTickCount++ % 25) == 0) {
+                if ((tick % 25) == 0) {
                     webView.evaluateJavascript(
                             "(document.getElementById('btn-audio-toggle')&&document.getElementById('btn-audio-toggle').__vlcUnifiedHooked&&window.__bgTickSquelchAndLog&&window.__crossIpSynced)?'1':'0'",
                             val -> {
@@ -1599,6 +1613,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                             null
                     );
                 }
+            }
+            if ((tick % 120) == 0) {
+                checkConnectionHealthAsync(false);
             }
             mainHandler.postDelayed(this, 150);
         }
@@ -1703,10 +1720,30 @@ public class MainActivity extends Activity implements SensorEventListener {
         String localUrl = prefs.getString("local_url", "");
         String tailscaleUrl = prefs.getString("tailscale_url", "");
 
+        if (getIntent() != null && getIntent().getBooleanExtra("open_archive", false)) {
+            pendingOpenArchiveFromNotif = true;
+        }
+
         if (localUrl.isEmpty() && tailscaleUrl.isEmpty()) {
             showSetupDialog(true);
         } else {
             connectSmart(localUrl, tailscaleUrl);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra("open_archive", false)) {
+            openPlayerActivityMode("archive");
+        }
+    }
+
+    private void maybeConsumePendingArchiveLaunch() {
+        if (pendingOpenArchiveFromNotif) {
+            pendingOpenArchiveFromNotif = false;
+            mainHandler.postDelayed(() -> openPlayerActivityMode("archive"), 250L);
         }
     }
     private String getNativeBatteryStatus() {
@@ -1770,11 +1807,14 @@ public class MainActivity extends Activity implements SensorEventListener {
             String recMsg = "";
             int unreadRecs = unreadArchiveCount;
             String bankJson = cachedBankNamesJson;
+            JSONArray latestRecs = null;
+            String statusHost = "";
             HttpURLConnection c = null;
             try {
                 URL u = new URL(cleanBase);
                 String host = u.getHost();
                 if (host != null && !host.isEmpty()) {
+                    statusHost = host;
                     URL pingUrl = new URL("http://" + host + ":5055/api/status");
                     c = (HttpURLConnection) pingUrl.openConnection();
                     c.setConnectTimeout(1800);
@@ -1793,6 +1833,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                             recMsg = jo.optString("recordingAlertMsg", "");
                             JSONObject bn = jo.optJSONObject("bankNames");
                             if (bn != null && bn.length() > 0) bankJson = bn.toString();
+                            latestRecs = jo.optJSONArray("latestRecs");
                             int rc = jo.optInt("recCount", -1);
                             if (rc >= 0) {
                                 unreadRecs = rc;
@@ -1831,9 +1872,12 @@ public class MainActivity extends Activity implements SensorEventListener {
             final String finalRecMsg = recMsg;
             final int finalUnread = unreadRecs;
             final String finalBankJson = bankJson;
+            final JSONArray finalLatestRecs = latestRecs;
+            final String finalStatusHost = statusHost;
             mainHandler.post(() -> {
                 pushConnectionHudToWebView(mode, finalAiOk);
                 handleRecorderAlertState(finalRecAlert, finalRecMsg);
+                handleNewRecordingNotifications(finalLatestRecs, finalStatusHost);
                 if (webView != null) {
                     webView.evaluateJavascript(
                             "try{if(window.__updateArchiveBadge)window.__updateArchiveBadge(" + finalUnread + ");" +
@@ -1887,6 +1931,130 @@ public class MainActivity extends Activity implements SensorEventListener {
                         .setAutoCancel(true)
                         .setContentIntent(pi);
                 nm.notify(9055, nb.build());
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void handleNewRecordingNotifications(final JSONArray latestRecs, final String apiHost) {
+        if (latestRecs == null || latestRecs.length() == 0 || prefs == null) return;
+        try {
+            long lastNotifiedTs = prefs.getLong("last_notified_rec_ts", 0L);
+            long nowSec = System.currentTimeMillis() / 1000L;
+            if (lastNotifiedTs <= 0L) {
+                long baseline = nowSec;
+                for (int i = 0; i < latestRecs.length(); i++) {
+                    JSONObject r = latestRecs.optJSONObject(i);
+                    if (r != null) {
+                        long mt = r.optLong("mtime", 0L);
+                        if (mt > baseline) baseline = mt;
+                    }
+                }
+                prefs.edit().putLong("last_notified_rec_ts", baseline).apply();
+                return;
+            }
+
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+
+            final String chId = "proscan_new_recordings";
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(chId, "New Scanner Recordings", NotificationManager.IMPORTANCE_DEFAULT);
+                ch.setDescription("Notifies when a new ProScan recording is saved, with quick Delete action");
+                nm.createNotificationChannel(ch);
+            }
+
+            int pFlags = Build.VERSION.SDK_INT >= 23
+                    ? (PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+
+            long maxSeenTs = lastNotifiedTs;
+            if (notifiedRecTranscripts.size() > 120) {
+                notifiedRecTranscripts.clear();
+            }
+
+            // Process oldest-to-newest so multiple recordings appear in chronological order
+            for (int i = latestRecs.length() - 1; i >= 0; i--) {
+                JSONObject r = latestRecs.optJSONObject(i);
+                if (r == null) continue;
+                String fileId = r.optString("fileId", "").trim();
+                String startKey = r.optString("startKey", "").trim();
+                if (startKey.isEmpty()) startKey = fileId;
+                if (startKey.isEmpty()) continue;
+                if (sDeletedNotifStartKeys.contains(startKey)) continue;
+
+                long mt = r.optLong("mtime", 0L);
+                String transcript = r.optString("transcript", "").trim();
+                boolean alreadyNotified = notifiedRecTranscripts.containsKey(startKey);
+                String prevTranscript = alreadyNotified ? notifiedRecTranscripts.get(startKey) : null;
+                boolean isTranscriptUpdate = alreadyNotified && !transcript.isEmpty() && !transcript.equals(prevTranscript);
+                boolean isBrandNew = !alreadyNotified && mt > lastNotifiedTs;
+                if (!isBrandNew && !isTranscriptUpdate) continue;
+
+                String name = r.optString("name", "").trim();
+                String freq = r.optString("freq", "").trim();
+                String dur = r.optString("dur", "").trim();
+                String timeStr = r.optString("timeStr", "").trim();
+
+                int notifId = 9100 + ((startKey.hashCode() & 0x7fffffff) % 500);
+
+                StringBuilder titleSb = new StringBuilder();
+                if (!name.isEmpty()) titleSb.append(name);
+                if (!freq.isEmpty()) {
+                    if (titleSb.length() > 0) titleSb.append(" (").append(freq).append(")");
+                    else titleSb.append(freq);
+                }
+                if (titleSb.length() == 0) titleSb.append("New Recording");
+                if (!dur.isEmpty()) titleSb.append(" • ").append(dur);
+                String title = titleSb.toString();
+
+                String bodyText = !transcript.isEmpty()
+                        ? ("\"" + transcript + "\"")
+                        : (timeStr.isEmpty() ? "New scanner recording saved" : ("Recorded at " + timeStr));
+
+                Intent openIntent = new Intent(this, MainActivity.class);
+                openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                openIntent.putExtra("open_archive", true);
+                PendingIntent openPi = PendingIntent.getActivity(this, notifId + 1000, openIntent, pFlags);
+
+                Intent deleteIntent = new Intent(this, RecordingActionReceiver.class);
+                deleteIntent.setAction(RecordingActionReceiver.ACT_DELETE_RECORDING);
+                deleteIntent.putExtra(RecordingActionReceiver.EXTRA_FILE_ID, fileId);
+                deleteIntent.putExtra(RecordingActionReceiver.EXTRA_START_KEY, startKey);
+                deleteIntent.putExtra(RecordingActionReceiver.EXTRA_NAME, name.isEmpty() ? freq : name);
+                deleteIntent.putExtra(RecordingActionReceiver.EXTRA_HOST, apiHost != null ? apiHost : "");
+                deleteIntent.putExtra(RecordingActionReceiver.EXTRA_NOTIF_ID, notifId);
+                PendingIntent deletePi = PendingIntent.getBroadcast(this, notifId, deleteIntent, pFlags);
+
+                Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(this, chId)
+                        : new Notification.Builder(this);
+                nb.setContentTitle(title)
+                        .setContentText(bodyText)
+                        .setStyle(new Notification.BigTextStyle().bigText(bodyText))
+                        .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                        .setAutoCancel(true)
+                        .setOnlyAlertOnce(true)
+                        .setShowWhen(true)
+                        .setWhen(mt > 0L ? (mt * 1000L) : System.currentTimeMillis())
+                        .setContentIntent(openPi)
+                        .addAction(new Notification.Action.Builder(
+                                Icon.createWithResource(this, android.R.drawable.ic_menu_delete),
+                                "DELETE",
+                                deletePi
+                        ).build())
+                        .addAction(new Notification.Action.Builder(
+                                Icon.createWithResource(this, android.R.drawable.ic_media_play),
+                                "ARCHIVE",
+                                openPi
+                        ).build());
+
+                nm.notify(notifId, nb.build());
+                notifiedRecTranscripts.put(startKey, transcript);
+                if (mt > maxSeenTs) maxSeenTs = mt;
+            }
+
+            if (maxSeenTs > lastNotifiedTs) {
+                prefs.edit().putLong("last_notified_rec_ts", maxSeenTs).apply();
             }
         } catch (Exception ignored) {}
     }
@@ -2700,6 +2868,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         mainHandler.post(() -> {
             String base = activeServerUrl;
             if (base == null || base.isEmpty()) base = webView != null ? webView.getUrl() : "";
+            if ((base == null || base.isEmpty()) && prefs != null) {
+                base = prefs.getString("local_url", "");
+                if (base == null || base.isEmpty()) base = prefs.getString("tailscale_url", "");
+            }
             Intent i = new Intent(MainActivity.this, PlayerActivity.class);
             i.putExtra("server_url", base != null ? base : "");
             i.putExtra("start_mode", mode);
@@ -6650,6 +6822,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             showConnectionOverlayProgress("Connecting via Local Wi-Fi...", localUrl);
             activeServerUrl = localUrl;
             webView.loadUrl(localUrl);
+            maybeConsumePendingArchiveLaunch();
             return;
         }
         if (localUrl.isEmpty() && !tailscaleUrl.isEmpty()) {
@@ -6671,6 +6844,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         activeServerUrl = localUrl;
                         showConnectionOverlayProgress("Connected via Local Wi-Fi", "Loading scanner interface...");
                         webView.loadUrl(localUrl);
+                        maybeConsumePendingArchiveLaunch();
                     });
                     return;
                 }
@@ -6687,6 +6861,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                             activeServerUrl = tailscaleUrl;
                             showConnectionOverlayProgress("Connected via Tailscale", "Loading scanner interface...");
                             webView.loadUrl(tailscaleUrl);
+                            maybeConsumePendingArchiveLaunch();
                         });
                         return;
                     }
@@ -6705,6 +6880,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                                     activeServerUrl = tailscaleUrl;
                                     showConnectionOverlayProgress("Connected via Tailscale", "Loading scanner interface...");
                                     webView.loadUrl(tailscaleUrl);
+                                    maybeConsumePendingArchiveLaunch();
                                 });
                                 return;
                             }
