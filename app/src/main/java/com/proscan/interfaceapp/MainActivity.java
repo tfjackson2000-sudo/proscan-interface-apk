@@ -1877,7 +1877,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             mainHandler.post(() -> {
                 pushConnectionHudToWebView(mode, finalAiOk);
                 handleRecorderAlertState(finalRecAlert, finalRecMsg);
-                handleNewRecordingNotifications(finalLatestRecs, finalStatusHost);
+                // In-app new-recording notifications disabled (handled via ntfy on PC)
                 if (webView != null) {
                     webView.evaluateJavascript(
                             "try{if(window.__updateArchiveBadge)window.__updateArchiveBadge(" + finalUnread + ");" +
