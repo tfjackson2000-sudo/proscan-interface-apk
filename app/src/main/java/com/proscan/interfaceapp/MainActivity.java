@@ -5687,93 +5687,103 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private static final String[] FAST_BANK_ORDER = new String[]{"1","2","3","4","5","6","7","8","9","0"};
 
-    private String getSavedFastBanksCsv() {
-        String raw = (prefs != null) ? prefs.getString("fast_toggle_banks", "6,7") : "6,7";
-        java.util.Set<String> set = new java.util.HashSet<>();
-        if (raw != null) {
-            for (String p : raw.split(",")) {
-                String t = p.trim();
-                if (t.length() == 1 && t.charAt(0) >= '0' && t.charAt(0) <= '9') set.add(t);
-            }
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String bk : FAST_BANK_ORDER) {
-            if (set.contains(bk)) {
-                if (sb.length() > 0) sb.append(",");
-                sb.append(bk);
-            }
-        }
-        return sb.length() > 0 ? sb.toString() : "6,7";
+    private JSONObject getDefaultBankProfilesState() {
+        JSONObject root = new JSONObject();
+        try {
+            JSONArray arr = new JSONArray();
+            arr.put(makeBankProfileObj("listening", "LISTENING", new String[]{"1","2","4","5","8","9","0"}));
+            arr.put(makeBankProfileObj("away", "AWAY / REC", new String[]{"6","7","8","9","0"}));
+            arr.put(makeBankProfileObj("all", "ALL BANKS", new String[]{"1","2","3","4","5","6","7","8","9","0"}));
+            arr.put(makeBankProfileObj("airband", "AIRBAND", new String[]{"1"}));
+            root.put("profiles", arr);
+            JSONArray qp = new JSONArray();
+            qp.put("listening");
+            qp.put("away");
+            root.put("quickPair", qp);
+        } catch (Exception ignored) {}
+        return root;
     }
 
-    private void syncFastBanksToWebView(final String csv) {
+    private JSONObject makeBankProfileObj(String id, String name, String[] banks) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("id", id);
+            o.put("name", name);
+            JSONArray ba = new JSONArray();
+            for (String b : banks) ba.put(b);
+            o.put("banks", ba);
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    private JSONObject loadBankProfilesState() {
+        try {
+            String raw = (prefs != null) ? prefs.getString("bank_profiles_json", "") : "";
+            if (raw != null && !raw.trim().isEmpty()) {
+                JSONObject jo = new JSONObject(raw);
+                JSONArray ps = jo.optJSONArray("profiles");
+                if (ps != null && ps.length() > 0) return jo;
+            }
+        } catch (Exception ignored) {}
+        return getDefaultBankProfilesState();
+    }
+
+    private void saveBankProfilesState(JSONObject state) {
+        if (state == null) return;
+        String js = state.toString();
+        if (prefs != null) prefs.edit().putString("bank_profiles_json", js).apply();
+        syncBankProfilesToWebView(js);
+    }
+
+    private void syncBankProfilesToWebView(final String jsonStr) {
         final WebView wv = (webView != null) ? webView : sMainWebViewRef;
-        if (wv == null) return;
-        final String qCsv = JSONObject.quote(csv);
+        if (wv == null || jsonStr == null) return;
+        final String qJson = JSONObject.quote(jsonStr);
         mainHandler.post(() -> {
             try {
                 wv.evaluateJavascript(
-                        "try{localStorage.setItem('proscan_fast_banks_v1'," + qCsv + ");if(window.__setFastBanks)window.__setFastBanks(" + qCsv + ");}catch(e){}",
+                        "try{localStorage.setItem('proscan_bank_profiles_v1'," + qJson + ");if(window.__setBankProfilesState)window.__setBankProfilesState(" + qJson + ");}catch(e){}",
                         null
                 );
             } catch (Exception ignored) {}
         });
     }
 
-    private void toggleConfiguredFastBanks(final Activity host, final String csvOverride) {
-        final String csv = (csvOverride != null && !csvOverride.trim().isEmpty()) ? csvOverride.trim() : getSavedFastBanksCsv();
-        if (prefs != null) prefs.edit().putString("fast_toggle_banks", csv).apply();
+    private void applyBankProfileInWebView(final Activity host, final String banksCsv, final String profileName) {
         final WebView wv = (webView != null) ? webView : sMainWebViewRef;
-        if (wv != null) {
-            final String qCsv = JSONObject.quote(csv);
-            mainHandler.post(() -> {
-                try {
-                    wv.evaluateJavascript(
-                            "try{" +
-                            "localStorage.setItem('proscan_fast_banks_v1'," + qCsv + ");" +
-                            "if(window.__toggleFastBanks){window.__toggleFastBanks(" + qCsv + ".split(','));}" +
-                            "else if(!window.__fastBanksBusy&&typeof triggerScannerElement==='function'){" +
-                            "  var m={'1':'ScannerButton6','2':'ScannerButton10','3':'ScannerButton14','4':'ScannerButton7','5':'ScannerButton11','6':'ScannerButton15','7':'ScannerButton8','8':'ScannerButton12','9':'ScannerButton16','0':'ScannerButton13'};" +
-                            "  var bks=" + qCsv + ".split(',').filter(function(x){return !!m[x];});" +
-                            "  if(bks.length){" +
-                            "    window.__fastBanksBusy=true;" +
-                            "    (function go(i){" +
-                            "      if(i>=bks.length){if(typeof showDisplayHud==='function')showDisplayHud('BANKS '+bks.join(',')+' TOGGLED',1700);setTimeout(function(){window.__fastBanksBusy=false;},400);return;}" +
-                            "      triggerScannerElement(m[bks[i]]);" +
-                            "      if(typeof showDisplayHud==='function')showDisplayHud('TOGGLING BANK '+bks[i]+' ('+(i+1)+'/'+bks.length+')...',900);" +
-                            "      setTimeout(function(){go(i+1);},950);" +
-                            "    })(0);" +
-                            "  }" +
-                            "}" +
-                            "}catch(e){}",
-                            null
-                    );
-                } catch (Exception ignored) {}
-            });
-            Toast.makeText(host != null ? host : this, "Toggling Banks " + csv, Toast.LENGTH_SHORT).show();
-        } else {
+        if (wv == null) {
             Toast.makeText(host != null ? host : this, "Scanner not connected yet", Toast.LENGTH_SHORT).show();
+            return;
         }
+        final String qBanks = JSONObject.quote(banksCsv);
+        final String qName = JSONObject.quote(profileName != null ? profileName : "");
+        mainHandler.post(() -> {
+            try {
+                wv.evaluateJavascript(
+                        "try{if(window.__applyBankProfile)window.__applyBankProfile(" + qBanks + ".split(',')," + qName + ");}catch(e){}",
+                        null
+                );
+            } catch (Exception ignored) {}
+        });
+        Toast.makeText(host != null ? host : this, "Applying " + profileName + " (" + banksCsv + ")", Toast.LENGTH_SHORT).show();
     }
 
-    private void showFastBankGroupDialogOn(final Activity host) {
-        final String skinBase = resolveActiveSkinBaseId();
-        final int[] pal = getActiveSkinPalette(skinBase);
-        final float d = host.getResources().getDisplayMetrics().density;
-        final int gap = (int) (6 * d);
+    private void flipQuickBankProfileInWebView(final Activity host) {
+        final WebView wv = (webView != null) ? webView : sMainWebViewRef;
+        if (wv == null) {
+            Toast.makeText(host != null ? host : this, "Scanner not connected yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        syncBankProfilesToWebView(loadBankProfilesState().toString());
+        mainHandler.post(() -> {
+            try {
+                wv.evaluateJavascript("try{if(window.__flipQuickBankProfile)window.__flipQuickBankProfile();}catch(e){}", null);
+            } catch (Exception ignored) {}
+        });
+        Toast.makeText(host != null ? host : this, "Flipping Quick Bank Profile...", Toast.LENGTH_SHORT).show();
+    }
 
-        LinearLayout card = createThemedCardShell(host, "BANK GROUP TOGGLE", "LONG-PRESS SCAN", pal);
-        final Dialog dialog = createThemedModalDialog(host, card, true);
-
-        TextView hint = new TextView(host);
-        hint.setText("Pick which banks toggle together (also used by holding SCAN):");
-        hint.setTextColor(pal[7]);
-        hint.setTextSize(11f);
-        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        hintLp.bottomMargin = (int) (10 * d);
-        card.addView(hint, hintLp);
-
+    private Map<String, String> resolveBankShortLabels() {
         final Map<String, String> labels = new HashMap<>();
         labels.put("1", "AIR"); labels.put("2", "POOR"); labels.put("3", "HAM");
         labels.put("4", "MAR"); labels.put("5", "CLR"); labels.put("6", "SU");
@@ -5791,10 +5801,205 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
             }
         } catch (Exception ignored) {}
+        return labels;
+    }
 
+    private void showBankProfilesDialogOn(final Activity host) {
+        final String skinBase = resolveActiveSkinBaseId();
+        final int[] pal = getActiveSkinPalette(skinBase);
+        final float d = host.getResources().getDisplayMetrics().density;
+        final int gap = (int) (7 * d);
+
+        final JSONObject state = loadBankProfilesState();
+        final JSONArray profiles = state.optJSONArray("profiles");
+        final java.util.Set<String> quickSet = new java.util.HashSet<>();
+        JSONArray qpArr = state.optJSONArray("quickPair");
+        if (qpArr != null) {
+            for (int i = 0; i < qpArr.length(); i++) quickSet.add(qpArr.optString(i, ""));
+        }
+
+        LinearLayout card = createThemedCardShell(host, "SMART BANK PROFILES", "READS LIVE LCD", pal);
+        final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        TextView hint = new TextView(host);
+        hint.setText("Tap a profile to sync live scanner banks. Hold SCAN on keypad to flip your 2 SCAN FLIP profiles.");
+        hint.setTextColor(pal[7]);
+        hint.setTextSize(10.5f);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hintLp.bottomMargin = (int) (8 * d);
+        card.addView(hint, hintLp);
+
+        ScrollView scroll = new ScrollView(host);
+        LinearLayout listBox = new LinearLayout(host);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(listBox);
+
+        if (profiles != null) {
+            for (int i = 0; i < profiles.length(); i++) {
+                final JSONObject prof = profiles.optJSONObject(i);
+                if (prof == null) continue;
+                final String pId = prof.optString("id", "p_" + i);
+                final String pName = prof.optString("name", "PROFILE");
+                final JSONArray bArr = prof.optJSONArray("banks");
+                StringBuilder bCsv = new StringBuilder();
+                StringBuilder bSpaced = new StringBuilder();
+                if (bArr != null) {
+                    for (int j = 0; j < bArr.length(); j++) {
+                        String bk = bArr.optString(j, "").trim();
+                        if (bk.isEmpty()) continue;
+                        if (bCsv.length() > 0) { bCsv.append(","); bSpaced.append(" "); }
+                        bCsv.append(bk);
+                        bSpaced.append(bk);
+                    }
+                }
+                final String finalCsv = bCsv.toString();
+                final boolean isQuick = quickSet.contains(pId);
+
+                LinearLayout row = new LinearLayout(host);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding((int) (10 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
+                GradientDrawable rbg = new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM, new int[]{pal[3], pal[4]});
+                rbg.setCornerRadius(9 * d);
+                rbg.setStroke((int) Math.max(1, (isQuick ? 1.4f : 1.0f) * d), isQuick ? pal[8] : pal[5]);
+                row.setBackground(rbg);
+
+                LinearLayout infoCol = new LinearLayout(host);
+                infoCol.setOrientation(LinearLayout.VERTICAL);
+                infoCol.setClickable(true);
+                infoCol.setFocusable(true);
+                infoCol.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    applyBankProfileInWebView(host, finalCsv, pName);
+                });
+
+                TextView tvName = new TextView(host);
+                tvName.setText(isQuick ? (pName + "  [SCAN]") : pName);
+                tvName.setTextColor(isQuick ? pal[8] : pal[6]);
+                tvName.setTextSize(12f);
+                tvName.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                infoCol.addView(tvName);
+
+                TextView tvBanks = new TextView(host);
+                tvBanks.setText("Banks: " + bSpaced.toString());
+                tvBanks.setTextColor(pal[7]);
+                tvBanks.setTextSize(10.5f);
+                tvBanks.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+                infoCol.addView(tvBanks);
+
+                LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                row.addView(infoCol, infoLp);
+
+                Button editBtn = createThemedActionButton(host, "EDIT", pal[3], pal[4], pal[5], pal[7], pal[10]);
+                editBtn.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (6 * d));
+                editBtn.setMinimumWidth(0);
+                editBtn.setMinWidth(0);
+                editBtn.setMinimumHeight(0);
+                editBtn.setMinHeight(0);
+                editBtn.setTextSize(10f);
+                editBtn.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    showEditBankProfileDialogOn(host, pId);
+                });
+                LinearLayout.LayoutParams edLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                edLp.leftMargin = (int) (8 * d);
+                row.addView(editBtn, edLp);
+
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rowLp.bottomMargin = gap;
+                listBox.addView(row, rowLp);
+            }
+        }
+
+        int maxScrollH = (int) (host.getResources().getDisplayMetrics().heightPixels * 0.44f);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (profiles != null && profiles.length() > 4) scrollLp.height = maxScrollH;
+        card.addView(scroll, scrollLp);
+
+        LinearLayout footer = new LinearLayout(host);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button addBtn = createThemedActionButton(host, "+ NEW PROFILE", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        addBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showEditBankProfileDialogOn(host, null);
+        });
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f);
+        addLp.rightMargin = gap / 2;
+        footer.addView(addBtn, addLp);
+
+        Button closeBtn = createThemedActionButton(host, "CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams clsLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
+        clsLp.leftMargin = gap / 2;
+        footer.addView(closeBtn, clsLp);
+
+        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        footLp.topMargin = (int) (4 * d);
+        card.addView(footer, footLp);
+
+        dialog.show();
+    }
+
+    private void showEditBankProfileDialogOn(final Activity host, final String editProfileId) {
+        final String skinBase = resolveActiveSkinBaseId();
+        final int[] pal = getActiveSkinPalette(skinBase);
+        final float d = host.getResources().getDisplayMetrics().density;
+        final int gap = (int) (6 * d);
+
+        final JSONObject state = loadBankProfilesState();
+        final JSONArray profiles = state.optJSONArray("profiles") != null ? state.optJSONArray("profiles") : new JSONArray();
+        JSONObject existing = null;
+        int existingIdx = -1;
+        if (editProfileId != null) {
+            for (int i = 0; i < profiles.length(); i++) {
+                JSONObject p = profiles.optJSONObject(i);
+                if (p != null && editProfileId.equals(p.optString("id"))) {
+                    existing = p;
+                    existingIdx = i;
+                    break;
+                }
+            }
+        }
+        final boolean isNew = (existing == null);
+        final String targetId = isNew ? ("p_" + System.currentTimeMillis()) : editProfileId;
+        final int finalExistingIdx = existingIdx;
+
+        LinearLayout card = createThemedCardShell(host, isNew ? "NEW BANK PROFILE" : "EDIT BANK PROFILE", "SELECT BANKS", pal);
+        final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        final EditText nameInput = new EditText(host);
+        nameInput.setHint("Profile name (e.g. NIGHT / LOCAL)");
+        nameInput.setText(isNew ? "" : existing.optString("name", ""));
+        nameInput.setTextColor(pal[6]);
+        nameInput.setHintTextColor(pal[7]);
+        nameInput.setTextSize(13f);
+        nameInput.setSingleLine(true);
+        nameInput.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+        GradientDrawable inBg = new GradientDrawable();
+        inBg.setColor(pal[9]);
+        inBg.setCornerRadius(8 * d);
+        inBg.setStroke((int) Math.max(1, d), pal[5]);
+        nameInput.setBackground(inBg);
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        inLp.bottomMargin = (int) (8 * d);
+        card.addView(nameInput, inLp);
+
+        final Map<String, String> labels = resolveBankShortLabels();
         final java.util.Set<String> selected = new java.util.HashSet<>();
-        for (String p : getSavedFastBanksCsv().split(",")) {
-            if (!p.trim().isEmpty()) selected.add(p.trim());
+        if (existing != null && existing.optJSONArray("banks") != null) {
+            JSONArray ba = existing.optJSONArray("banks");
+            for (int i = 0; i < ba.length(); i++) selected.add(ba.optString(i, "").trim());
+        } else {
+            selected.add("1"); selected.add("2"); selected.add("4"); selected.add("5");
+            selected.add("8"); selected.add("9"); selected.add("0");
         }
 
         final Runnable[] styleUpdaters = new Runnable[FAST_BANK_ORDER.length];
@@ -5840,62 +6045,125 @@ public class MainActivity extends Activity implements SensorEventListener {
             card.addView(row, rlp);
         }
 
-        final java.util.concurrent.Callable<String> buildCsv = () -> {
-            StringBuilder sb = new StringBuilder();
+        boolean inQuickPair = false;
+        JSONArray qpArr = state.optJSONArray("quickPair");
+        if (qpArr != null) {
+            for (int i = 0; i < qpArr.length(); i++) {
+                if (targetId.equals(qpArr.optString(i, ""))) inQuickPair = true;
+            }
+        }
+        final android.widget.CheckBox quickCb = new android.widget.CheckBox(host);
+        quickCb.setText("Include in Long-Press SCAN flip pair");
+        quickCb.setTextColor(pal[6]);
+        quickCb.setTextSize(11f);
+        quickCb.setChecked(inQuickPair);
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cbLp.bottomMargin = (int) (6 * d);
+        card.addView(quickCb, cbLp);
+
+        final java.util.concurrent.Callable<String[]> saveDraft = () -> {
+            java.util.List<String> bks = new java.util.ArrayList<>();
             for (String bk : FAST_BANK_ORDER) {
-                if (selected.contains(bk)) {
-                    if (sb.length() > 0) sb.append(",");
-                    sb.append(bk);
+                if (selected.contains(bk)) bks.add(bk);
+            }
+            if (bks.isEmpty()) return null;
+            String nm = nameInput.getText().toString().trim().toUpperCase(Locale.ROOT);
+            if (nm.isEmpty()) {
+                StringBuilder nb = new StringBuilder("BANKS ");
+                for (String b : bks) nb.append(b);
+                nm = nb.toString();
+            }
+            if (nm.length() > 22) nm = nm.substring(0, 22);
+            JSONObject obj = makeBankProfileObj(targetId, nm, bks.toArray(new String[0]));
+            if (finalExistingIdx >= 0) profiles.put(finalExistingIdx, obj);
+            else profiles.put(obj);
+            state.put("profiles", profiles);
+            if (quickCb.isChecked()) {
+                JSONArray curQp = state.optJSONArray("quickPair");
+                String first = (curQp != null && curQp.length() > 0) ? curQp.optString(0, "") : "";
+                String second = (curQp != null && curQp.length() > 1) ? curQp.optString(1, "") : "";
+                if (!targetId.equals(first) && !targetId.equals(second)) {
+                    JSONArray newQp = new JSONArray();
+                    if (!first.isEmpty()) newQp.put(first);
+                    newQp.put(targetId);
+                    state.put("quickPair", newQp);
                 }
             }
-            return sb.toString();
+            saveBankProfilesState(state);
+            StringBuilder csv = new StringBuilder();
+            for (int i = 0; i < bks.size(); i++) {
+                if (i > 0) csv.append(",");
+                csv.append(bks.get(i));
+            }
+            return new String[]{csv.toString(), nm};
         };
 
         LinearLayout btnRow = new LinearLayout(host);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button toggleNowBtn = createThemedActionButton(host, "TOGGLE NOW", pal[3], pal[4], pal[8], pal[8], pal[10]);
-        toggleNowBtn.setOnClickListener(v -> {
-            String csv = "";
-            try { csv = buildCsv.call(); } catch (Exception ignored) {}
-            if (csv.isEmpty()) {
-                Toast.makeText(host, "Select at least 1 bank", Toast.LENGTH_SHORT).show();
-                return;
-            }
+        Button applyBtn = createThemedActionButton(host, "SAVE & APPLY", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        applyBtn.setOnClickListener(v -> {
+            String[] res = null;
+            try { res = saveDraft.call(); } catch (Exception ignored) {}
+            if (res == null) { Toast.makeText(host, "Select at least 1 bank", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            toggleConfiguredFastBanks(host, csv);
+            applyBankProfileInWebView(host, res[0], res[1]);
         });
-        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f);
         lp1.rightMargin = gap / 2;
-        btnRow.addView(toggleNowBtn, lp1);
+        btnRow.addView(applyBtn, lp1);
 
         Button saveBtn = createThemedActionButton(host, "SAVE", pal[3], pal[4], pal[5], pal[6], pal[10]);
         saveBtn.setOnClickListener(v -> {
-            String csv = "";
-            try { csv = buildCsv.call(); } catch (Exception ignored) {}
-            if (csv.isEmpty()) {
-                Toast.makeText(host, "Select at least 1 bank", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (prefs != null) prefs.edit().putString("fast_toggle_banks", csv).apply();
-            syncFastBanksToWebView(csv);
+            String[] res = null;
+            try { res = saveDraft.call(); } catch (Exception ignored) {}
+            if (res == null) { Toast.makeText(host, "Select at least 1 bank", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            Toast.makeText(host, "Saved Bank Group: " + csv, Toast.LENGTH_SHORT).show();
+            showBankProfilesDialogOn(host);
         });
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f);
         lp2.leftMargin = gap / 2;
         lp2.rightMargin = gap / 2;
         btnRow.addView(saveBtn, lp2);
 
-        Button cancelBtn = createThemedActionButton(host, "CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
-        cancelBtn.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f);
-        lp3.leftMargin = gap / 2;
-        btnRow.addView(cancelBtn, lp3);
+        if (!isNew && profiles.length() > 1) {
+            Button delBtn = createThemedActionButton(host, "DEL", pal[3], pal[4], Color.parseColor("#88EF4444"), Color.parseColor("#FCA5A5"), pal[10]);
+            delBtn.setOnClickListener(v -> {
+                try {
+                    JSONArray next = new JSONArray();
+                    for (int i = 0; i < profiles.length(); i++) {
+                        JSONObject p = profiles.optJSONObject(i);
+                        if (p != null && !targetId.equals(p.optString("id"))) next.put(p);
+                    }
+                    state.put("profiles", next);
+                    JSONArray nqp = new JSONArray();
+                    if (qpArr != null) {
+                        for (int i = 0; i < qpArr.length(); i++) {
+                            String id = qpArr.optString(i, "");
+                            if (!targetId.equals(id)) nqp.put(id);
+                        }
+                    }
+                    state.put("quickPair", nqp);
+                    saveBankProfilesState(state);
+                } catch (Exception ignored) {}
+                dialog.dismiss();
+                showBankProfilesDialogOn(host);
+            });
+            LinearLayout.LayoutParams lpDel = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.65f);
+            lpDel.leftMargin = gap / 2;
+            btnRow.addView(delBtn, lpDel);
+        } else {
+            Button cancelBtn = createThemedActionButton(host, "BACK", pal[3], pal[4], pal[5], pal[7], pal[10]);
+            cancelBtn.setOnClickListener(v -> { dialog.dismiss(); showBankProfilesDialogOn(host); });
+            LinearLayout.LayoutParams lpBack = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f);
+            lpBack.leftMargin = gap / 2;
+            btnRow.addView(cancelBtn, lpBack);
+        }
 
         LinearLayout.LayoutParams btnRowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        btnRowLp.topMargin = (int) (6 * d);
+        btnRowLp.topMargin = (int) (4 * d);
         card.addView(btnRow, btnRowLp);
 
         dialog.show();
@@ -5983,15 +6251,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         LinearLayout footerRow = new LinearLayout(host);
         footerRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        String bankGroupLbl = "BANKS (" + getSavedFastBanksCsv() + ")";
-        Button fastBtn = createThemedActionButton(host, bankGroupLbl, pal[3], pal[4], pal[5], pal[8], pal[10]);
+        Button fastBtn = createThemedActionButton(host, "BANK PROFILES", pal[3], pal[4], pal[5], pal[8], pal[10]);
         fastBtn.setOnClickListener(v -> {
             dialog.dismiss();
-            showFastBankGroupDialogOn(host);
+            showBankProfilesDialogOn(host);
         });
         fastBtn.setOnLongClickListener(v -> {
             dialog.dismiss();
-            toggleConfiguredFastBanks(host, null);
+            flipQuickBankProfileInWebView(host);
             return true;
         });
         LinearLayout.LayoutParams fastLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -7232,7 +7499,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     "if(window.__updateScannerConnHud)window.__updateScannerConnHud();" +
                     "if(window.__updateScannerRadioHud)window.__updateScannerRadioHud();" +
                     "if(window.__updateArchiveBadge)window.__updateArchiveBadge(" + unreadArchiveCount + ");" +
-                    "if(window.__setFastBanks)window.__setFastBanks(" + JSONObject.quote(getSavedFastBanksCsv()) + ");" +
+                    "if(window.__setBankProfilesState)window.__setBankProfilesState(" + JSONObject.quote(loadBankProfilesState().toString()) + ");" +
                     "}catch(e){}",
                     null
             );
