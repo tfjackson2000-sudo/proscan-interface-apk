@@ -5693,10 +5693,15 @@ public class MainActivity extends Activity implements SensorEventListener {
                     wv.evaluateJavascript(
                             "try{" +
                             "if(window.__toggleFastBanks67){window.__toggleFastBanks67();}" +
-                            "else if(typeof triggerScannerElement==='function'){" +
+                            "else if(!window.__fastBanksBusy&&typeof triggerScannerElement==='function'){" +
+                            "  window.__fastBanksBusy=true;" +
                             "  triggerScannerElement('ScannerButton15');" +
-                            "  setTimeout(function(){triggerScannerElement('ScannerButton8');},280);" +
-                            "  if(typeof showDisplayHud==='function')showDisplayHud('BANKS 6 (SU) & 7 (DMR) TOGGLED',1700);" +
+                            "  if(typeof showDisplayHud==='function')showDisplayHud('TOGGLING BANK 6 (SU)...',900);" +
+                            "  setTimeout(function(){" +
+                            "    triggerScannerElement('ScannerButton8');" +
+                            "    if(typeof showDisplayHud==='function')showDisplayHud('BANKS 6 (SU) & 7 (DMR) TOGGLED',1700);" +
+                            "    setTimeout(function(){window.__fastBanksBusy=false;},400);" +
+                            "  },950);" +
                             "}" +
                             "}catch(e){}",
                             null
