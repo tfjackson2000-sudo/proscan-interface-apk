@@ -2136,7 +2136,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 sScannerPowerOn = true;
             } else {
                 scannerAudioConnected = false;
-                PriorityRadioEngine.onScannerRxStateChanged(prefs, false);
+                PriorityRadioEngine.onScannerRxStateChanged(prefs, false, false);
             }
             if (webView != null) {
                 webView.evaluateJavascript(
