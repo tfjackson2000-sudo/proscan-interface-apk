@@ -968,6 +968,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private int btTapCount = 0;
     private long lastBtTapEventMs = 0L;
     private boolean globalAppMuted = false;
+    private boolean scannerMutedFromBt = false;
     private boolean preMuteRadioPlaying = false;
     private boolean preMuteScannerSoundOn = false;
     private String preMuteRadioUrl = "";
@@ -981,7 +982,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 globalAppMuted = false;
                 toggleTalksportAndRadio5();
             } else if (count >= 2) {
-                toggleGlobalAppMute();
+                toggleScannerAudioFromBt();
             }
         }
     };
@@ -1473,6 +1474,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void forceStopScannerOnHeadphoneDisconnect() {
         scannerAudioConnected = false;
         globalAppMuted = false;
+        scannerMutedFromBt = false;
         PriorityRadioEngine.stopStation();
         setBgServiceRunning(false);
         releaseScannerWakeAndWifiLocks();
@@ -2124,6 +2126,38 @@ public class MainActivity extends Activity implements SensorEventListener {
         });
     }
 
+    private void toggleScannerAudioFromBt() {
+        try {
+            boolean nextSound = !(scannerAudioConnected || sScannerSoundOn);
+            globalAppMuted = false;
+            scannerMutedFromBt = !nextSound;
+            sScannerSoundOn = nextSound;
+            if (nextSound) {
+                sScannerPowerOn = true;
+            } else {
+                scannerAudioConnected = false;
+                PriorityRadioEngine.onScannerRxStateChanged(prefs, false);
+            }
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "try{" +
+                        "window.__scannerMuted=" + (!nextSound) + ";" +
+                        "if(window.__setScannerAudioState)window.__setScannerAudioState(" + nextSound + ");" +
+                        "if(window.__syncPowerAndMuteUi)window.__syncPowerAndMuteUi();" +
+                        "if(typeof showDisplayHud==='function')showDisplayHud('SCANNER AUDIO: " + (nextSound ? "ON" : "OFF") + "',1400);" +
+                        "}catch(e){}",
+                        null
+                );
+            }
+            setBgServiceRunning(true);
+            mainHandler.postDelayed(this::syncMediaNotificationNow, 250L);
+            if (prefs != null && prefs.getBoolean("voice_readout_on", false)) {
+                speakPriorityAnnouncement(nextSound ? "Scanner audio on" : "Scanner audio off");
+            }
+            Toast.makeText(this, nextSound ? "Scanner Audio: ON" : "Scanner Audio: OFF", Toast.LENGTH_SHORT).show();
+        } catch (Exception ignored) {}
+    }
+
     private void toggleGlobalAppMute() {
         try {
             if (!globalAppMuted) {
@@ -2579,7 +2613,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         bgAudioModeEnabled = enable;
         Intent svc = new Intent(this, AudioKeepAliveService.class);
         try {
-            if (enable || scannerAudioConnected || PriorityRadioEngine.isRadioPlaying() || globalAppMuted) {
+            if (enable || scannerAudioConnected || PriorityRadioEngine.isRadioPlaying() || globalAppMuted || scannerMutedFromBt) {
                 acquireScannerWakeAndWifiLocks();
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
                 else startService(svc);
