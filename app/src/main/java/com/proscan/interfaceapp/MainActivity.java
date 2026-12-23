@@ -34,6 +34,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.ToneGenerator;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -2094,6 +2095,16 @@ public class MainActivity extends Activity implements SensorEventListener {
         });
     }
 
+    private void playBtTapBeep(final int toneType, final int durationMs) {
+        try {
+            final ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_MUSIC, 45);
+            tg.startTone(toneType, durationMs);
+            mainHandler.postDelayed(() -> {
+                try { tg.release(); } catch (Exception ignored) {}
+            }, durationMs + 180L);
+        } catch (Exception ignored) {}
+    }
+
     private void handleMediaControlAction(final String action) {
         if (action == null) return;
         mainHandler.post(() -> {
@@ -2104,9 +2115,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                 btTapCount++;
                 mainHandler.removeCallbacks(btTapFlushRunnable);
                 if (btTapCount >= 2) {
+                    playBtTapBeep(ToneGenerator.TONE_PROP_ACK, 120);
                     btTapFlushRunnable.run();
                 } else {
-                    mainHandler.postDelayed(btTapFlushRunnable, 2200L);
+                    playBtTapBeep(ToneGenerator.TONE_PROP_BEEP, 65);
+                    mainHandler.postDelayed(btTapFlushRunnable, 3000L);
                 }
             } else if (AudioKeepAliveService.ACT_TOGGLE_DUCK.equals(action)) {
                 globalAppMuted = false;
