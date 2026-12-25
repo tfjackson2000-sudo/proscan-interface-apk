@@ -50,6 +50,7 @@ import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -1422,6 +1423,34 @@ public class MainActivity extends Activity implements SensorEventListener {
                 .show();
     }
 
+    public static void applySavedTtsVoiceToEngine(TextToSpeech engine, SharedPreferences sp) {
+        if (engine == null) return;
+        try {
+            float rate = (sp != null) ? sp.getFloat("tts_speech_rate", 1.05f) : 1.05f;
+            if (rate < 0.5f || rate > 2.0f) rate = 1.05f;
+            engine.setSpeechRate(rate);
+            String savedName = (sp != null) ? sp.getString("tts_voice_name", "").trim() : "";
+            boolean applied = false;
+            if (!savedName.isEmpty() && Build.VERSION.SDK_INT >= 21) {
+                java.util.Set<Voice> voices = engine.getVoices();
+                if (voices != null) {
+                    for (Voice v : voices) {
+                        if (v != null && savedName.equals(v.getName())) {
+                            engine.setVoice(v);
+                            applied = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!applied) {
+                engine.setLanguage(Locale.UK);
+            }
+        } catch (Exception ignored) {
+            try { engine.setLanguage(Locale.UK); } catch (Exception ignored2) {}
+        }
+    }
+
     private synchronized void initTTS() {
         try {
             if (tts != null) {
@@ -1431,8 +1460,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             ttsReady = false;
             tts = new TextToSpeech(getApplicationContext(), status -> {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
-                    tts.setLanguage(Locale.UK);
-                    tts.setSpeechRate(1.05f);
+                    applySavedTtsVoiceToEngine(tts, prefs);
                     if (Build.VERSION.SDK_INT >= 21) {
                         tts.setAudioAttributes(new AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -6216,6 +6244,300 @@ public class MainActivity extends Activity implements SensorEventListener {
         dialog.show();
     }
 
+    private static int ttsCountryPriority(String country) {
+        if (country == null) return 6;
+        String c = country.toUpperCase(Locale.ROOT);
+        if ("GB".equals(c) || "UK".equals(c)) return 0;
+        if ("IE".equals(c)) return 1;
+        if ("AU".equals(c)) return 2;
+        if ("US".equals(c)) return 3;
+        if ("CA".equals(c)) return 4;
+        if ("IN".equals(c)) return 5;
+        return 6;
+    }
+
+    private static String ttsCountryShortLabel(Locale loc) {
+        if (loc == null) return "EN";
+        String c = loc.getCountry();
+        if (c == null || c.trim().isEmpty()) return "EN";
+        String cu = c.toUpperCase(Locale.ROOT);
+        if ("GB".equals(cu)) return "UK";
+        return cu;
+    }
+
+    private void previewTtsVoiceNow(final Voice voiceObj, final float rate) {
+        if (tts == null || !ttsReady) return;
+        try {
+            tts.setSpeechRate(rate);
+            if (voiceObj != null && Build.VERSION.SDK_INT >= 21) {
+                tts.setVoice(voiceObj);
+            } else {
+                tts.setLanguage(Locale.UK);
+            }
+            String sample = "Cardiff Airport, 119.1500, signal clear.";
+            if (Build.VERSION.SDK_INT >= 21) {
+                Bundle params = new Bundle();
+                params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.75f);
+                tts.speak(sample, TextToSpeech.QUEUE_FLUSH, params, "proscan_voice_preview_" + System.currentTimeMillis());
+            } else {
+                tts.speak(sample, TextToSpeech.QUEUE_FLUSH, null);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void showTtsVoicePickerDialogOn(final Activity host) {
+        if (tts == null || !ttsReady) {
+            initTTS();
+            Toast.makeText(host, "Starting speech engine — try again in a second", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String skinBase = resolveActiveSkinBaseId();
+        final int[] pal = getActiveSkinPalette(skinBase);
+        final float d = host.getResources().getDisplayMetrics().density;
+        final int gap = (int) (6 * d);
+
+        final java.util.List<Voice> enVoices = new java.util.ArrayList<>();
+        try {
+            if (Build.VERSION.SDK_INT >= 21 && tts.getVoices() != null) {
+                for (Voice v : tts.getVoices()) {
+                    if (v == null || v.getLocale() == null) continue;
+                    if (!"en".equalsIgnoreCase(v.getLocale().getLanguage())) continue;
+                    java.util.Set<String> feats = v.getFeatures();
+                    if (feats != null && feats.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) continue;
+                    enVoices.add(v);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        java.util.Collections.sort(enVoices, (a, b) -> {
+            int pa = ttsCountryPriority(a.getLocale().getCountry());
+            int pb = ttsCountryPriority(b.getLocale().getCountry());
+            if (pa != pb) return Integer.compare(pa, pb);
+            int qa = a.getQuality();
+            int qb = b.getQuality();
+            if (qa != qb) return Integer.compare(qb, qa);
+            if (a.isNetworkConnectionRequired() != b.isNetworkConnectionRequired()) {
+                return a.isNetworkConnectionRequired() ? 1 : -1;
+            }
+            return a.getName().compareToIgnoreCase(b.getName());
+        });
+
+        LinearLayout card = createThemedCardShell(host, "TTS VOICE PICKER", enVoices.size() + " VOICES", pal);
+        final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        final String[] selectedVoiceName = new String[]{prefs != null ? prefs.getString("tts_voice_name", "").trim() : ""};
+        final Voice[] selectedVoiceObj = new Voice[]{null};
+        for (Voice v : enVoices) {
+            if (selectedVoiceName[0].equals(v.getName())) {
+                selectedVoiceObj[0] = v;
+                break;
+            }
+        }
+        final float[] selectedRate = new float[]{prefs != null ? prefs.getFloat("tts_speech_rate", 1.05f) : 1.05f};
+        final boolean[] savedChoice = new boolean[]{false};
+
+        TextView speedLbl = new TextView(host);
+        speedLbl.setText("SPEED (tap any voice below to preview):");
+        speedLbl.setTextColor(pal[7]);
+        speedLbl.setTextSize(10.5f);
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slLp.bottomMargin = (int) (5 * d);
+        card.addView(speedLbl, slLp);
+
+        final float[] rates = new float[]{0.85f, 1.0f, 1.05f, 1.2f, 1.35f};
+        final TextView[] rateChips = new TextView[rates.length];
+        LinearLayout speedRow = new LinearLayout(host);
+        speedRow.setOrientation(LinearLayout.HORIZONTAL);
+        final Runnable updateSpeedChips = () -> {
+            for (int i = 0; i < rates.length; i++) {
+                boolean active = Math.abs(selectedRate[0] - rates[i]) < 0.03f;
+                GradientDrawable bg = new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        active ? new int[]{pal[10], pal[3]} : new int[]{pal[3], pal[4]}
+                );
+                bg.setCornerRadius(7 * d);
+                bg.setStroke((int) Math.max(1, (active ? 1.6f : 1.0f) * d), active ? pal[8] : pal[5]);
+                rateChips[i].setBackground(bg);
+                rateChips[i].setTextColor(active ? pal[8] : pal[7]);
+            }
+        };
+        for (int i = 0; i < rates.length; i++) {
+            final float rVal = rates[i];
+            TextView rc = new TextView(host);
+            rc.setGravity(Gravity.CENTER);
+            rc.setText(String.format(Locale.US, "%.2fx", rVal).replace("0x", "x"));
+            rc.setTextSize(10.5f);
+            rc.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            rc.setPadding((int) (4 * d), (int) (7 * d), (int) (4 * d), (int) (7 * d));
+            rc.setClickable(true);
+            rc.setFocusable(true);
+            rc.setOnClickListener(v -> {
+                selectedRate[0] = rVal;
+                updateSpeedChips.run();
+                previewTtsVoiceNow(selectedVoiceObj[0], selectedRate[0]);
+            });
+            rateChips[i] = rc;
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) rlp.leftMargin = gap / 2;
+            if (i < rates.length - 1) rlp.rightMargin = gap / 2;
+            speedRow.addView(rc, rlp);
+        }
+        updateSpeedChips.run();
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        srLp.bottomMargin = (int) (9 * d);
+        card.addView(speedRow, srLp);
+
+        ScrollView scroll = new ScrollView(host);
+        LinearLayout listBox = new LinearLayout(host);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(listBox);
+
+        final java.util.List<LinearLayout> rowViews = new java.util.ArrayList<>();
+        final java.util.List<TextView> titleViews = new java.util.ArrayList<>();
+        final java.util.List<String> rowVoiceNames = new java.util.ArrayList<>();
+
+        final Runnable updateRowSelection = () -> {
+            for (int i = 0; i < rowViews.size(); i++) {
+                boolean active = selectedVoiceName[0].equals(rowVoiceNames.get(i));
+                GradientDrawable bg = new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        active ? new int[]{pal[10], pal[3]} : new int[]{pal[3], pal[4]}
+                );
+                bg.setCornerRadius(8 * d);
+                bg.setStroke((int) Math.max(1, (active ? 1.7f : 1.0f) * d), active ? pal[8] : pal[5]);
+                rowViews.get(i).setBackground(bg);
+                titleViews.get(i).setTextColor(active ? pal[8] : pal[6]);
+            }
+        };
+
+        // Row 0: System Default (UK)
+        {
+            LinearLayout defRow = new LinearLayout(host);
+            defRow.setOrientation(LinearLayout.VERTICAL);
+            defRow.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+            defRow.setClickable(true);
+            defRow.setFocusable(true);
+            TextView tvT = new TextView(host);
+            tvT.setText("SYSTEM DEFAULT (UK)");
+            tvT.setTextSize(11.5f);
+            tvT.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            defRow.addView(tvT);
+            TextView tvS = new TextView(host);
+            tvS.setText("Uses Pixel Accessibility default UK voice");
+            tvS.setTextColor(pal[7]);
+            tvS.setTextSize(10f);
+            defRow.addView(tvS);
+            defRow.setOnClickListener(v -> {
+                selectedVoiceName[0] = "";
+                selectedVoiceObj[0] = null;
+                updateRowSelection.run();
+                previewTtsVoiceNow(null, selectedRate[0]);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = gap;
+            listBox.addView(defRow, lp);
+            rowViews.add(defRow);
+            titleViews.add(tvT);
+            rowVoiceNames.add("");
+        }
+
+        Map<String, Integer> countryCounter = new HashMap<>();
+        for (final Voice voice : enVoices) {
+            String cLbl = ttsCountryShortLabel(voice.getLocale());
+            int num = (countryCounter.containsKey(cLbl) ? countryCounter.get(cLbl) : 0) + 1;
+            countryCounter.put(cLbl, num);
+            boolean isHd = voice.getQuality() >= Voice.QUALITY_HIGH;
+            boolean isNet = voice.isNetworkConnectionRequired();
+            String vName = voice.getName();
+            String shortTag = vName;
+            String[] parts = vName.split("-");
+            if (parts.length >= 4) {
+                shortTag = parts[parts.length - 2];
+                if ("x".equalsIgnoreCase(shortTag) && parts.length >= 2) shortTag = parts[parts.length - 1];
+            }
+            String title = cLbl + " • Voice " + num + (isHd ? " (HD)" : "");
+            String sub = voice.getLocale().toLanguageTag() + " • " + shortTag + " • " + (isNet ? "Online" : "Offline");
+
+            LinearLayout vRow = new LinearLayout(host);
+            vRow.setOrientation(LinearLayout.VERTICAL);
+            vRow.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+            vRow.setClickable(true);
+            vRow.setFocusable(true);
+            TextView tvT = new TextView(host);
+            tvT.setText(title);
+            tvT.setTextSize(11.5f);
+            tvT.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            vRow.addView(tvT);
+            TextView tvS = new TextView(host);
+            tvS.setText(sub);
+            tvS.setTextColor(pal[7]);
+            tvS.setTextSize(10f);
+            vRow.addView(tvS);
+            vRow.setOnClickListener(v -> {
+                selectedVoiceName[0] = vName;
+                selectedVoiceObj[0] = voice;
+                updateRowSelection.run();
+                previewTtsVoiceNow(voice, selectedRate[0]);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = gap;
+            listBox.addView(vRow, lp);
+            rowViews.add(vRow);
+            titleViews.add(tvT);
+            rowVoiceNames.add(vName);
+        }
+        updateRowSelection.run();
+
+        int maxScrollH = (int) (host.getResources().getDisplayMetrics().heightPixels * 0.44f);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, maxScrollH);
+        card.addView(scroll, scrollLp);
+
+        LinearLayout footer = new LinearLayout(host);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button saveBtn = createThemedActionButton(host, "SAVE VOICE", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        saveBtn.setOnClickListener(v -> {
+            savedChoice[0] = true;
+            if (prefs != null) {
+                prefs.edit()
+                        .putString("tts_voice_name", selectedVoiceName[0])
+                        .putFloat("tts_speech_rate", selectedRate[0])
+                        .apply();
+            }
+            applySavedTtsVoiceToEngine(tts, prefs);
+            PlayerActivity.refreshTtsVoiceFromPrefsStatic();
+            dialog.dismiss();
+            Toast.makeText(host, "TTS Voice saved", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f);
+        sLp.rightMargin = gap / 2;
+        footer.addView(saveBtn, sLp);
+
+        Button closeBtn = createThemedActionButton(host, "CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
+        cLp.leftMargin = gap / 2;
+        footer.addView(closeBtn, cLp);
+
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fLp.topMargin = (int) (8 * d);
+        card.addView(footer, fLp);
+
+        dialog.setOnDismissListener(dObj -> {
+            if (!savedChoice[0]) {
+                applySavedTtsVoiceToEngine(tts, prefs);
+            }
+        });
+
+        dialog.show();
+    }
+
     private void showPresetsBackupMenuOn(final Activity host) {
         final boolean isExternal = (host != this);
         final String skinBase = resolveActiveSkinBaseId();
@@ -6298,7 +6620,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         LinearLayout footerRow = new LinearLayout(host);
         footerRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button fastBtn = createThemedActionButton(host, "BANK PROFILES", pal[3], pal[4], pal[5], pal[8], pal[10]);
+        Button fastBtn = createThemedActionButton(host, "PROFILES", pal[3], pal[4], pal[5], pal[8], pal[10]);
         fastBtn.setOnClickListener(v -> {
             dialog.dismiss();
             showBankProfilesDialogOn(host);
@@ -6308,13 +6630,23 @@ public class MainActivity extends Activity implements SensorEventListener {
             flipQuickBankProfileInWebView(host);
             return true;
         });
-        LinearLayout.LayoutParams fastLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams fastLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f);
         fastLp.rightMargin = gap / 2;
         footerRow.addView(fastBtn, fastLp);
 
+        Button voiceBtn = createThemedActionButton(host, "VOICE", pal[3], pal[4], pal[5], pal[8], pal[10]);
+        voiceBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showTtsVoicePickerDialogOn(host);
+        });
+        LinearLayout.LayoutParams voiceLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f);
+        voiceLp.leftMargin = gap / 2;
+        voiceLp.rightMargin = gap / 2;
+        footerRow.addView(voiceBtn, voiceLp);
+
         Button closeBtn = createThemedActionButton(host, "CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
         closeBtn.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
         closeLp.leftMargin = gap / 2;
         footerRow.addView(closeBtn, closeLp);
 

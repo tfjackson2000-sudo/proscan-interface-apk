@@ -93,6 +93,14 @@ import java.util.regex.Pattern;
 public class PlayerActivity extends Activity implements SensorEventListener {
 
     private static final int REQ_LOAD_RADIO_JSON = 902;
+    private static volatile PlayerActivity sActivePlayerInstance = null;
+
+    public static void refreshTtsVoiceFromPrefsStatic() {
+        PlayerActivity inst = sActivePlayerInstance;
+        if (inst != null && inst.tts != null) {
+            MainActivity.applySavedTtsVoiceToEngine(inst.tts, inst.prefs);
+        }
+    }
     private static final String GDRIVE_ROOT_FOLDER_ID = "1gToQyY6YPOk_3muiQSY5WLy7jTSvXbTv";
     private WebView playerWeb;
     private SharedPreferences prefs;
@@ -670,11 +678,11 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         initialStartMode = getIntent().getStringExtra("start_mode");
         if (initialStartMode == null) initialStartMode = "archive";
 
+        sActivePlayerInstance = this;
         try {
             tts = new TextToSpeech(getApplicationContext(), status -> {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
-                    tts.setLanguage(Locale.UK);
-                    tts.setSpeechRate(1.05f);
+                    MainActivity.applySavedTtsVoiceToEngine(tts, prefs);
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String utteranceId) { MainActivity.PriorityRadioEngine.onTtsSpeechStateChanged(prefs, true); }
                         @Override public void onDone(String utteranceId) { MainActivity.PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false); }
@@ -4358,6 +4366,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onDestroy() {
+        if (sActivePlayerInstance == this) sActivePlayerInstance = null;
         MainActivity.PriorityRadioEngine.setStationChangeListener(null);
         try { if (sensorManager != null) sensorManager.unregisterListener(this); } catch (Exception ignored) {}
         try { unregisterReceiver(noisyAudioReceiver); } catch (Exception ignored) {}
