@@ -2277,9 +2277,201 @@ public class MainActivity extends Activity implements SensorEventListener {
         return new JSONArray();
     }
 
+    private JSONArray getDefaultVoiceCommandAliases() {
+        JSONArray arr = new JSONArray();
+        String[][] defs = new String[][]{
+                {"Listening Mode", "listening", "Profile: LISTENING"},
+                {"Away Mode", "away", "Profile: AWAY / REC"},
+                {"Airband", "airband", "Profile: AIRBAND"},
+                {"Scanner Off", "scanner off", "Scanner Audio: OFF"},
+                {"Scanner On", "scanner on", "Scanner Audio: ON"},
+                {"Play talkSPORT", "talksport", "Radio: talkSPORT"},
+                {"Play Radio 5", "radio 5", "Radio: BBC Radio 5 Live"},
+                {"Stop Radio", "stop radio", "Radio: STOP"},
+                {"Hold Scanner", "hold", "Scanner: HOLD / RES"},
+                {"Start Scan", "scan", "Scanner: SCAN"}
+        };
+        for (String[] row : defs) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("phrase", row[0]);
+                o.put("action", row[1]);
+                o.put("label", row[2]);
+                arr.put(o);
+            } catch (Exception ignored) {}
+        }
+        return arr;
+    }
+
+    private JSONArray loadVoiceCommandAliases() {
+        try {
+            String raw = (prefs != null) ? prefs.getString("voice_cmd_aliases_json", "") : "";
+            if (raw != null && raw.trim().startsWith("[")) {
+                JSONArray a = new JSONArray(raw);
+                if (a.length() > 0) return a;
+            }
+        } catch (Exception ignored) {}
+        return getDefaultVoiceCommandAliases();
+    }
+
+    private void saveVoiceCommandAliases(JSONArray arr) {
+        if (prefs != null && arr != null) {
+            prefs.edit().putString("voice_cmd_aliases_json", arr.toString()).apply();
+        }
+    }
+
+    private static String xmlEscapeTasker(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&apos;");
+    }
+
+    private void exportVoiceCommandsTaskerXml(final Activity host) {
+        try {
+            JSONArray aliases = loadVoiceCommandAliases();
+            if (aliases.length() == 0) {
+                Toast.makeText(host, "Add at least 1 voice command first", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            long nowMs = System.currentTimeMillis();
+            StringBuilder tids = new StringBuilder();
+            StringBuilder tasksXml = new StringBuilder();
+            int count = 0;
+            for (int i = 0; i < aliases.length(); i++) {
+                JSONObject o = aliases.optJSONObject(i);
+                if (o == null) continue;
+                String phrase = o.optString("phrase", "").trim();
+                String act = o.optString("action", "").trim();
+                if (phrase.isEmpty() || act.isEmpty()) continue;
+                int tid = 401 + count;
+                if (tids.length() > 0) tids.append(",");
+                tids.append(tid);
+                tasksXml.append("\t<Task sr=\"task").append(tid).append("\">\n")
+                        .append("\t\t<cdate>").append(nowMs).append("</cdate>\n")
+                        .append("\t\t<edate>").append(nowMs).append("</edate>\n")
+                        .append("\t\t<id>").append(tid).append("</id>\n")
+                        .append("\t\t<nme>").append(xmlEscapeTasker(phrase)).append("</nme>\n")
+                        .append("\t\t<pri>100</pri>\n")
+                        .append("\t\t<Action sr=\"act0\" ve=\"7\">\n")
+                        .append("\t\t\t<code>877</code>\n")
+                        .append("\t\t\t<Str sr=\"arg0\" ve=\"3\">com.proscan.interfaceapp.VOICE_CMD</Str>\n")
+                        .append("\t\t\t<Int sr=\"arg1\" val=\"0\"/>\n")
+                        .append("\t\t\t<Str sr=\"arg2\" ve=\"3\"/>\n")
+                        .append("\t\t\t<Str sr=\"arg3\" ve=\"3\"/>\n")
+                        .append("\t\t\t<Str sr=\"arg4\" ve=\"3\">cmd:").append(xmlEscapeTasker(act)).append("</Str>\n")
+                        .append("\t\t\t<Str sr=\"arg5\" ve=\"3\"/>\n")
+                        .append("\t\t\t<Str sr=\"arg6\" ve=\"3\"/>\n")
+                        .append("\t\t\t<Str sr=\"arg7\" ve=\"3\">com.proscan.interfaceapp</Str>\n")
+                        .append("\t\t\t<Str sr=\"arg8\" ve=\"3\">com.proscan.interfaceapp.VoiceCommandReceiver</Str>\n")
+                        .append("\t\t\t<Int sr=\"arg9\" val=\"0\"/>\n")
+                        .append("\t\t</Action>\n")
+                        .append("\t</Task>\n");
+                count++;
+            }
+            if (count == 0) return;
+
+            StringBuilder xml = new StringBuilder();
+            xml.append("<TaskerData sr=\"\" dvi=\"1\" tv=\"6.3.13\">\n")
+                    .append("\t<Project sr=\"proj0\" ve=\"2\">\n")
+                    .append("\t\t<cdate>").append(nowMs).append("</cdate>\n")
+                    .append("\t\t<name>ProScan Voice</name>\n")
+                    .append("\t\t<tids>").append(tids).append("</tids>\n")
+                    .append("\t</Project>\n")
+                    .append(tasksXml)
+                    .append("</TaskerData>\n");
+
+            byte[] bytes = xml.toString().getBytes(StandardCharsets.UTF_8);
+            final String fileName = "ProScan_Voice.prj.xml";
+            boolean written = false;
+
+            if (Build.VERSION.SDK_INT >= 29) {
+                Uri collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                try {
+                    Cursor c = getContentResolver().query(
+                            collection,
+                            new String[]{MediaStore.MediaColumns._ID},
+                            MediaStore.MediaColumns.DISPLAY_NAME + " LIKE ?",
+                            new String[]{"ProScan_Voice%"},
+                            null
+                    );
+                    if (c != null) {
+                        while (c.moveToNext()) {
+                            long id = c.getLong(0);
+                            try { getContentResolver().delete(ContentUris.withAppendedId(collection, id), null, null); } catch (Exception ignored) {}
+                        }
+                        c.close();
+                    }
+                } catch (Exception ignored) {}
+
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "application/xml");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                Uri uri = getContentResolver().insert(collection, values);
+                if (uri != null) {
+                    try (OutputStream os = getContentResolver().openOutputStream(uri, "w")) {
+                        if (os != null) {
+                            os.write(bytes);
+                            os.flush();
+                            written = true;
+                        }
+                    }
+                    values.clear();
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    getContentResolver().update(uri, values, null, null);
+                }
+            } else {
+                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                if (!dir.exists()) dir.mkdirs();
+                File out = new File(dir, fileName);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(bytes);
+                    fos.flush();
+                    written = true;
+                }
+            }
+
+            if (written) {
+                new AlertDialog.Builder(host)
+                        .setTitle("Tasker File Exported (" + count + " cmds)")
+                        .setMessage("Saved to Downloads/" + fileName + "\n\nHow to import into Tasker (10 secs):\n1. Open Tasker\n2. Long-press the Home icon (bottom left)\n3. Tap Import Project -> select ProScan_Voice.prj.xml\n\nThen say: \"Hey Google, run Listening Mode in Tasker\"!")
+                        .setPositiveButton("OK", null)
+                        .show();
+            } else {
+                Toast.makeText(host, "Failed to write Downloads/" + fileName, Toast.LENGTH_LONG).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(host, "Export error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void handleVoiceOrExternalCommand(final String rawCmd, final boolean spokenConfirm) {
         if (rawCmd == null || rawCmd.trim().isEmpty()) return;
-        final String clean = rawCmd.trim().toLowerCase(Locale.ROOT)
+        String resolved = rawCmd.trim();
+        try {
+            String lowIn = resolved.toLowerCase(Locale.ROOT).replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
+            JSONArray aliases = loadVoiceCommandAliases();
+            String bestAct = "";
+            int bestLen = 0;
+            for (int i = 0; i < aliases.length(); i++) {
+                JSONObject o = aliases.optJSONObject(i);
+                if (o == null) continue;
+                String ph = o.optString("phrase", "").trim().toLowerCase(Locale.ROOT).replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
+                String ac = o.optString("action", "").trim();
+                if (ph.isEmpty() || ac.isEmpty()) continue;
+                if ((lowIn.equals(ph) || lowIn.contains(ph)) && ph.length() > bestLen) {
+                    bestLen = ph.length();
+                    bestAct = ac;
+                }
+            }
+            if (!bestAct.isEmpty()) resolved = bestAct;
+        } catch (Exception ignored) {}
+
+        final String clean = resolved.trim().toLowerCase(Locale.ROOT)
                 .replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
         playBtTapBeep(ToneGenerator.TONE_PROP_ACK, 100);
 
@@ -6652,8 +6844,28 @@ public class MainActivity extends Activity implements SensorEventListener {
             return a.getName().compareToIgnoreCase(b.getName());
         });
 
-        LinearLayout card = createThemedCardShell(host, "TTS VOICE PICKER", enVoices.size() + " VOICES", pal);
+        LinearLayout card = createThemedCardShell(host, "VOICE & COMMANDS", enVoices.size() + " VOICES", pal);
         final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        LinearLayout modeTabs = new LinearLayout(host);
+        modeTabs.setOrientation(LinearLayout.HORIZONTAL);
+        Button tabTts = createThemedActionButton(host, "TTS VOICE", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        LinearLayout.LayoutParams t1Lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        t1Lp.rightMargin = gap / 2;
+        modeTabs.addView(tabTts, t1Lp);
+
+        Button tabCmds = createThemedActionButton(host, "VOICE CMDS", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        tabCmds.setOnClickListener(v -> {
+            dialog.dismiss();
+            showVoiceCommandsDialogOn(host);
+        });
+        LinearLayout.LayoutParams t2Lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        t2Lp.leftMargin = gap / 2;
+        modeTabs.addView(tabCmds, t2Lp);
+        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mtLp.bottomMargin = (int) (8 * d);
+        card.addView(modeTabs, mtLp);
 
         final String[] selectedVoiceName = new String[]{prefs != null ? prefs.getString("tts_voice_name", "").trim() : ""};
         final Voice[] selectedVoiceObj = new Voice[]{null};
@@ -6865,6 +7077,314 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         });
 
+        dialog.show();
+    }
+
+    private void showVoiceCommandsDialogOn(final Activity host) {
+        final String skinBase = resolveActiveSkinBaseId();
+        final int[] pal = getActiveSkinPalette(skinBase);
+        final float d = host.getResources().getDisplayMetrics().density;
+        final int gap = (int) (6 * d);
+
+        final JSONArray aliases = loadVoiceCommandAliases();
+        LinearLayout card = createThemedCardShell(host, "VOICE & COMMANDS", aliases.length() + " CMDS", pal);
+        final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        LinearLayout modeTabs = new LinearLayout(host);
+        modeTabs.setOrientation(LinearLayout.HORIZONTAL);
+        Button tabTts = createThemedActionButton(host, "TTS VOICE", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        tabTts.setOnClickListener(v -> {
+            dialog.dismiss();
+            showTtsVoicePickerDialogOn(host);
+        });
+        LinearLayout.LayoutParams t1Lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        t1Lp.rightMargin = gap / 2;
+        modeTabs.addView(tabTts, t1Lp);
+
+        Button tabCmds = createThemedActionButton(host, "VOICE CMDS", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        LinearLayout.LayoutParams t2Lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        t2Lp.leftMargin = gap / 2;
+        modeTabs.addView(tabCmds, t2Lp);
+        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mtLp.bottomMargin = (int) (6 * d);
+        card.addView(modeTabs, mtLp);
+
+        TextView hint = new TextView(host);
+        hint.setText("Tap any phrase to run it. Hold VOICE LED to speak, or tap EXPORT TASKER for hands-free Hey Google.");
+        hint.setTextColor(pal[7]);
+        hint.setTextSize(10f);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hLp.bottomMargin = (int) (7 * d);
+        card.addView(hint, hLp);
+
+        ScrollView scroll = new ScrollView(host);
+        LinearLayout listBox = new LinearLayout(host);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(listBox);
+
+        for (int i = 0; i < aliases.length(); i++) {
+            final int idx = i;
+            final JSONObject item = aliases.optJSONObject(i);
+            if (item == null) continue;
+            final String phrase = item.optString("phrase", "").trim();
+            final String act = item.optString("action", "").trim();
+            final String lbl = item.optString("label", act).trim();
+
+            LinearLayout row = new LinearLayout(host);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding((int) (10 * d), (int) (7 * d), (int) (8 * d), (int) (7 * d));
+            GradientDrawable rbg = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM, new int[]{pal[3], pal[4]});
+            rbg.setCornerRadius(8 * d);
+            rbg.setStroke((int) Math.max(1, d), pal[5]);
+            row.setBackground(rbg);
+
+            LinearLayout info = new LinearLayout(host);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setClickable(true);
+            info.setFocusable(true);
+            info.setOnClickListener(v -> {
+                dialog.dismiss();
+                handleVoiceOrExternalCommand(act, true);
+            });
+            TextView tvPh = new TextView(host);
+            tvPh.setText("\"" + phrase + "\"");
+            tvPh.setTextColor(pal[6]);
+            tvPh.setTextSize(11.5f);
+            tvPh.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            info.addView(tvPh);
+
+            TextView tvAc = new TextView(host);
+            tvAc.setText("→ " + lbl);
+            tvAc.setTextColor(pal[8]);
+            tvAc.setTextSize(10f);
+            info.addView(tvAc);
+
+            row.addView(info, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button delBtn = createThemedActionButton(host, "X", pal[3], pal[4], Color.parseColor("#88EF4444"), Color.parseColor("#FCA5A5"), pal[10]);
+            delBtn.setPadding((int) (10 * d), (int) (5 * d), (int) (10 * d), (int) (5 * d));
+            delBtn.setMinimumWidth(0); delBtn.setMinWidth(0);
+            delBtn.setMinimumHeight(0); delBtn.setMinHeight(0);
+            delBtn.setTextSize(10f);
+            delBtn.setOnClickListener(v -> {
+                JSONArray next = new JSONArray();
+                for (int j = 0; j < aliases.length(); j++) {
+                    if (j != idx) next.put(aliases.opt(j));
+                }
+                saveVoiceCommandAliases(next);
+                dialog.dismiss();
+                showVoiceCommandsDialogOn(host);
+            });
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            dLp.leftMargin = (int) (6 * d);
+            row.addView(delBtn, dLp);
+
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = gap;
+            listBox.addView(row, rLp);
+        }
+
+        int maxScrollH = (int) (host.getResources().getDisplayMetrics().heightPixels * 0.38f);
+        card.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxScrollH));
+
+        LinearLayout row1 = new LinearLayout(host);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        Button addBtn = createThemedActionButton(host, "+ ADD PHRASE", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        addBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showAddVoiceCommandDialogOn(host);
+        });
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        aLp.rightMargin = gap / 2;
+        row1.addView(addBtn, aLp);
+
+        Button expBtn = createThemedActionButton(host, "EXPORT TASKER", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        expBtn.setOnClickListener(v -> exportVoiceCommandsTaskerXml(host));
+        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        eLp.leftMargin = gap / 2;
+        row1.addView(expBtn, eLp);
+
+        LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        r1Lp.topMargin = (int) (7 * d);
+        card.addView(row1, r1Lp);
+
+        LinearLayout row2 = new LinearLayout(host);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        Button micBtn = createThemedActionButton(host, "SPEAK NOW", pal[3], pal[4], pal[5], pal[6], pal[10]);
+        micBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            startInAppVoiceCommand();
+        });
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        mLp.rightMargin = gap / 2;
+        row2.addView(micBtn, mLp);
+
+        Button closeBtn = createThemedActionButton(host, "CLOSE", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        cLp.leftMargin = gap / 2;
+        row2.addView(closeBtn, cLp);
+
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        r2Lp.topMargin = (int) (6 * d);
+        card.addView(row2, r2Lp);
+
+        dialog.show();
+    }
+
+    private void showAddVoiceCommandDialogOn(final Activity host) {
+        final String skinBase = resolveActiveSkinBaseId();
+        final int[] pal = getActiveSkinPalette(skinBase);
+        final float d = host.getResources().getDisplayMetrics().density;
+        final int gap = (int) (6 * d);
+
+        LinearLayout card = createThemedCardShell(host, "ADD VOICE COMMAND", "PHRASE -> ACTION", pal);
+        final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        final java.util.List<String> optLabels = new java.util.ArrayList<>();
+        final java.util.List<String> optActions = new java.util.ArrayList<>();
+
+        // 1. All Bank Profiles
+        try {
+            JSONArray ps = loadBankProfilesState().optJSONArray("profiles");
+            if (ps != null) {
+                for (int i = 0; i < ps.length(); i++) {
+                    JSONObject p = ps.optJSONObject(i);
+                    if (p == null) continue;
+                    String nm = p.optString("name", "").trim();
+                    String id = p.optString("id", nm).trim();
+                    if (!nm.isEmpty()) {
+                        optLabels.add("Profile: " + nm);
+                        optActions.add(id.isEmpty() ? nm.toLowerCase(Locale.ROOT) : id);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        optLabels.add("Flip Quick Bank Profiles"); optActions.add("flip banks");
+
+        // 2. Scanner Audio & Keys
+        optLabels.add("Scanner Audio: OFF (Radio Only)"); optActions.add("scanner off");
+        optLabels.add("Scanner Audio: ON"); optActions.add("scanner on");
+        optLabels.add("Scanner Audio: TOGGLE"); optActions.add("toggle scanner");
+        optLabels.add("Scanner: HOLD / RESUME"); optActions.add("hold");
+        optLabels.add("Scanner: SCAN"); optActions.add("scan");
+        optLabels.add("Scanner: LOCK OUT (L/O)"); optActions.add("lock out");
+        optLabels.add("Reconnect Audio"); optActions.add("reconnect");
+
+        // 3. Saved Radio Stations
+        try {
+            JSONArray sts = loadAllSavedRadioStations();
+            for (int i = 0; i < sts.length(); i++) {
+                JSONObject s = sts.optJSONObject(i);
+                if (s == null) continue;
+                String nm = s.optString("name", "").trim();
+                if (!nm.isEmpty()) {
+                    optLabels.add("Radio: " + nm);
+                    optActions.add("play " + nm.toLowerCase(Locale.ROOT));
+                }
+            }
+        } catch (Exception ignored) {}
+        optLabels.add("Radio: Swap talkSPORT / Radio 5"); optActions.add("swap radio");
+        optLabels.add("Radio: STOP"); optActions.add("stop radio");
+
+        // 4. Individual Banks 1..0
+        Map<String, String> bLbls = resolveBankShortLabels();
+        for (String bk : FAST_BANK_ORDER) {
+            optLabels.add("Toggle Bank " + bk + " (" + bLbls.get(bk) + ")");
+            optActions.add("bank " + bk);
+        }
+
+        // 5. Smart Home & Views
+        optLabels.add("Smart Lights: ON"); optActions.add("lights on");
+        optLabels.add("Smart Lights: OFF"); optActions.add("lights off");
+        optLabels.add("Open Archive"); optActions.add("archive");
+        optLabels.add("Open Scanner Stats"); optActions.add("stats");
+
+        TextView l1 = new TextView(host);
+        l1.setText("Spoken phrase (also becomes the Tasker task name):");
+        l1.setTextColor(pal[7]);
+        l1.setTextSize(10.5f);
+        card.addView(l1);
+
+        final EditText phraseInput = new EditText(host);
+        phraseInput.setHint("e.g. Bedtime, Footy, Quiet, Airband");
+        phraseInput.setTextColor(pal[6]);
+        phraseInput.setHintTextColor(pal[7]);
+        phraseInput.setTextSize(13f);
+        phraseInput.setSingleLine(true);
+        phraseInput.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+        GradientDrawable inBg = new GradientDrawable();
+        inBg.setColor(pal[9]);
+        inBg.setCornerRadius(8 * d);
+        inBg.setStroke((int) Math.max(1, d), pal[5]);
+        phraseInput.setBackground(inBg);
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        inLp.topMargin = (int) (4 * d);
+        inLp.bottomMargin = (int) (10 * d);
+        card.addView(phraseInput, inLp);
+
+        TextView l2 = new TextView(host);
+        l2.setText("Action to perform:");
+        l2.setTextColor(pal[7]);
+        l2.setTextSize(10.5f);
+        card.addView(l2);
+
+        final Spinner sp = new Spinner(host);
+        ArrayAdapter<String> adp = new ArrayAdapter<>(host, android.R.layout.simple_spinner_dropdown_item, optLabels);
+        sp.setAdapter(adp);
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        spLp.topMargin = (int) (4 * d);
+        spLp.bottomMargin = (int) (10 * d);
+        card.addView(sp, spLp);
+
+        LinearLayout btnRow = new LinearLayout(host);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button saveBtn = createThemedActionButton(host, "SAVE COMMAND", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        saveBtn.setOnClickListener(v -> {
+            String ph = phraseInput.getText().toString().trim();
+            int sel = sp.getSelectedItemPosition();
+            if (sel < 0 || sel >= optActions.size()) return;
+            if (ph.isEmpty()) {
+                Toast.makeText(host, "Enter a spoken phrase", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            JSONArray cur = loadVoiceCommandAliases();
+            try {
+                JSONObject o = new JSONObject();
+                o.put("phrase", ph);
+                o.put("action", optActions.get(sel));
+                o.put("label", optLabels.get(sel));
+                cur.put(o);
+                saveVoiceCommandAliases(cur);
+            } catch (Exception ignored) {}
+            dialog.dismiss();
+            showVoiceCommandsDialogOn(host);
+        });
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f);
+        sLp.rightMargin = gap / 2;
+        btnRow.addView(saveBtn, sLp);
+
+        Button backBtn = createThemedActionButton(host, "BACK", pal[3], pal[4], pal[5], pal[7], pal[10]);
+        backBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showVoiceCommandsDialogOn(host);
+        });
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
+        bLp.leftMargin = gap / 2;
+        btnRow.addView(backBtn, bLp);
+
+        card.addView(btnRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         dialog.show();
     }
 
