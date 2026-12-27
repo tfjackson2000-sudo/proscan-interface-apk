@@ -48,6 +48,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -107,6 +108,7 @@ import java.util.zip.GZIPInputStream;
 public class MainActivity extends Activity implements SensorEventListener {
 
     private static final int REQ_LOAD_JSON = 901;
+    private static final int REQ_VOICE_CMD = 903;
     private static WebView sMainWebViewRef = null;
     private static volatile MainActivity sActiveMainInstance = null;
     private static volatile boolean sScannerPowerOn = false;
@@ -153,6 +155,24 @@ public class MainActivity extends Activity implements SensorEventListener {
             });
         }
         return next;
+    }
+
+    public static void dispatchExternalCommandStatic(final Context ctx, final String rawCmd) {
+        if (rawCmd == null || rawCmd.trim().isEmpty()) return;
+        final String clean = rawCmd.trim();
+        final MainActivity inst = sActiveMainInstance;
+        if (inst != null) {
+            inst.mainHandler.post(() -> inst.handleVoiceOrExternalCommand(clean, true));
+            return;
+        }
+        if (ctx != null) {
+            try {
+                Intent i = new Intent(ctx, MainActivity.class);
+                i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                i.putExtra("pending_voice_cmd", clean);
+                ctx.startActivity(i);
+            } catch (Exception ignored) {}
+        }
     }
 
     public static void announceRadioStationIfVoiceOn(final String stationName) {
@@ -966,6 +986,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private volatile String cachedBankNamesJson = "{}";
     private volatile long lastConnHealthCheckMs = 0L;
     private volatile boolean pendingOpenArchiveFromNotif = false;
+    private volatile String pendingVoiceCmdFromIntent = "";
     private final Map<String, String> notifiedRecTranscripts = new HashMap<>();
     private int btTapCount = 0;
     private long lastBtTapEventMs = 0L;
@@ -1754,12 +1775,38 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (getIntent() != null && getIntent().getBooleanExtra("open_archive", false)) {
             pendingOpenArchiveFromNotif = true;
         }
+        String initCmd = extractCommandFromIntent(getIntent());
+        if (!initCmd.isEmpty()) {
+            pendingVoiceCmdFromIntent = initCmd;
+        }
 
         if (localUrl.isEmpty() && tailscaleUrl.isEmpty()) {
             showSetupDialog(true);
         } else {
             connectSmart(localUrl, tailscaleUrl);
         }
+    }
+
+    private String extractCommandFromIntent(Intent intent) {
+        if (intent == null) return "";
+        try {
+            String extra = intent.getStringExtra("pending_voice_cmd");
+            if (extra != null && !extra.trim().isEmpty()) return extra.trim();
+            Uri data = intent.getData();
+            if (data != null && "proscan".equalsIgnoreCase(data.getScheme())) {
+                String q = data.getQueryParameter("q");
+                if (q == null || q.trim().isEmpty()) q = data.getQueryParameter("cmd");
+                if (q != null && !q.trim().isEmpty()) return q.trim();
+                String host = data.getHost() != null ? data.getHost().trim() : "";
+                String path = data.getPath() != null ? data.getPath().replaceAll("^/+|/+$", "").trim() : "";
+                if ("cmd".equalsIgnoreCase(host) || "voice".equalsIgnoreCase(host) || "profile".equalsIgnoreCase(host) || "radio".equalsIgnoreCase(host)) {
+                    return path.replace('/', ' ').replace('_', ' ').replace('-', ' ').trim();
+                }
+                String combined = (host + " " + path).replace('/', ' ').replace('_', ' ').replace('-', ' ').trim();
+                return combined;
+            }
+        } catch (Exception ignored) {}
+        return "";
     }
 
     @Override
@@ -1769,12 +1816,21 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (intent != null && intent.getBooleanExtra("open_archive", false)) {
             openPlayerActivityMode("archive");
         }
+        String cmd = extractCommandFromIntent(intent);
+        if (!cmd.isEmpty()) {
+            mainHandler.postDelayed(() -> handleVoiceOrExternalCommand(cmd, true), 150L);
+        }
     }
 
     private void maybeConsumePendingArchiveLaunch() {
         if (pendingOpenArchiveFromNotif) {
             pendingOpenArchiveFromNotif = false;
             mainHandler.postDelayed(() -> openPlayerActivityMode("archive"), 250L);
+        }
+        if (pendingVoiceCmdFromIntent != null && !pendingVoiceCmdFromIntent.isEmpty()) {
+            final String cmd = pendingVoiceCmdFromIntent;
+            pendingVoiceCmdFromIntent = "";
+            mainHandler.postDelayed(() -> handleVoiceOrExternalCommand(cmd, true), 1600L);
         }
     }
     private String getNativeBatteryStatus() {
@@ -2165,6 +2221,254 @@ public class MainActivity extends Activity implements SensorEventListener {
                 executeMappedMediaAction("prev_station");
             }
         });
+    }
+
+    private void setScannerAudioFromCommand(final boolean enable, final boolean spokenConfirm) {
+        try {
+            globalAppMuted = false;
+            scannerMutedFromBt = !enable;
+            sScannerSoundOn = enable;
+            if (enable) {
+                sScannerPowerOn = true;
+            } else {
+                scannerAudioConnected = false;
+                PriorityRadioEngine.onScannerRxStateChanged(prefs, false, false);
+            }
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "try{" +
+                        "window.__scannerMuted=" + (!enable) + ";" +
+                        "if(window.__setScannerAudioState)window.__setScannerAudioState(" + enable + ");" +
+                        "if(window.__syncPowerAndMuteUi)window.__syncPowerAndMuteUi();" +
+                        "if(typeof showDisplayHud==='function')showDisplayHud('SCANNER AUDIO: " + (enable ? "ON" : "OFF") + "',1400);" +
+                        "}catch(e){}",
+                        null
+                );
+            }
+            setBgServiceRunning(true);
+            mainHandler.postDelayed(this::syncMediaNotificationNow, 250L);
+            if (spokenConfirm) speakPriorityAnnouncement(enable ? "Scanner audio on" : "Scanner audio off");
+            Toast.makeText(this, enable ? "Scanner Audio: ON" : "Scanner Audio: OFF", Toast.LENGTH_SHORT).show();
+        } catch (Exception ignored) {}
+    }
+
+    private void startInAppVoiceCommand() {
+        try {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.UK.toLanguageTag());
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a command (e.g. Listening, Away, talkSPORT, Scanner off, Bank 6)");
+            startActivityForResult(intent, REQ_VOICE_CMD);
+        } catch (Exception e) {
+            Toast.makeText(this, "Speech recognizer unavailable", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private JSONArray loadAllSavedRadioStations() {
+        try {
+            String raw = (prefs != null) ? prefs.getString("radio_stations_json", "[]") : "[]";
+            if (raw == null || raw.trim().length() <= 2) {
+                JSONObject shared = new JSONObject(prefs != null ? prefs.getString("shared_web_storage", "{}") : "{}");
+                String fromShared = shared.optString("proscan_radio_stations_v3", "[]");
+                if (fromShared != null && fromShared.trim().startsWith("[")) raw = fromShared;
+            }
+            if (raw != null && raw.trim().startsWith("[")) return new JSONArray(raw);
+        } catch (Exception ignored) {}
+        return new JSONArray();
+    }
+
+    private void handleVoiceOrExternalCommand(final String rawCmd, final boolean spokenConfirm) {
+        if (rawCmd == null || rawCmd.trim().isEmpty()) return;
+        final String clean = rawCmd.trim().toLowerCase(Locale.ROOT)
+                .replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
+        playBtTapBeep(ToneGenerator.TONE_PROP_ACK, 100);
+
+        // 1. Scanner Audio ON / OFF / Toggle
+        if (clean.contains("scanner off") || clean.contains("scanner sound off")
+                || clean.contains("mute scanner") || clean.contains("radio only")
+                || clean.equals("mute") || clean.equals("quiet scanner")) {
+            setScannerAudioFromCommand(false, spokenConfirm);
+            return;
+        }
+        if (clean.contains("scanner on") || clean.contains("scanner sound on")
+                || clean.contains("unmute scanner")) {
+            setScannerAudioFromCommand(true, spokenConfirm);
+            return;
+        }
+        if (clean.contains("toggle scanner")) {
+            toggleScannerAudioFromBt();
+            return;
+        }
+
+        // 2. Radio Stop / Swap / Next / Prev
+        if (clean.contains("stop radio") || clean.contains("radio off") || clean.contains("pause radio")) {
+            PriorityRadioEngine.stopStation();
+            PriorityRadioEngine.notifyStationChanged("", "", false, "voice_cmd");
+            syncMediaNotificationNow();
+            if (spokenConfirm) speakPriorityAnnouncement("Radio stopped");
+            Toast.makeText(this, "Radio Stopped", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (clean.contains("swap radio") || clean.contains("switch radio")) {
+            toggleTalksportAndRadio5();
+            return;
+        }
+        if (clean.contains("next station") || clean.contains("next radio")) {
+            cycleSavedRadioStation(1);
+            return;
+        }
+        if (clean.contains("previous station") || clean.contains("prev station") || clean.contains("last station")) {
+            cycleSavedRadioStation(-1);
+            return;
+        }
+
+        // 3. Match any saved Radio Station by name
+        try {
+            JSONArray stations = loadAllSavedRadioStations();
+            String bestUrl = "", bestName = "";
+            int bestScore = 0;
+            String normCmd = clean.replace("play ", "").replace("radio ", "").replace("bbc ", "").trim();
+            for (int i = 0; i < stations.length(); i++) {
+                JSONObject st = stations.optJSONObject(i);
+                if (st == null) continue;
+                String nm = st.optString("name", "").trim();
+                String ur = st.optString("url", "").trim();
+                if (nm.isEmpty() || ur.isEmpty()) continue;
+                String nmLow = nm.toLowerCase(Locale.ROOT);
+                int score = 0;
+                if (clean.contains(nmLow) || nmLow.equals(normCmd)) score = 100 + nmLow.length();
+                else if ((clean.contains("talksport 2") || clean.contains("talk sport 2") || clean.contains("talksport two"))
+                        && (nmLow.contains("talksport") && nmLow.contains("2"))) score = 95;
+                else if ((clean.contains("talksport") || clean.contains("talk sport"))
+                        && isMainTalksportMatch(nm, ur)) score = 90;
+                else if ((clean.contains("sports extra") || clean.contains("5 extra") || clean.contains("five extra"))
+                        && (nmLow.contains("extra"))) score = 95;
+                else if ((clean.contains("radio 5") || clean.contains("5 live") || clean.contains("five live") || clean.contains("radio five"))
+                        && isMainRadio5LiveMatch(nm, ur)) score = 90;
+                else if (normCmd.length() >= 4 && nmLow.contains(normCmd)) score = 60 + normCmd.length();
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestUrl = ur;
+                    bestName = nm;
+                }
+            }
+            if (!bestUrl.isEmpty()) {
+                globalAppMuted = false;
+                setBgServiceRunning(true);
+                final String fUrl = bestUrl, fName = bestName;
+                PriorityRadioEngine.startStation(MainActivity.this, prefs, fUrl, fName,
+                        () -> mainHandler.post(this::syncMediaNotificationNow), null);
+                PriorityRadioEngine.notifyStationChanged(fUrl, fName, true, "voice_cmd");
+                syncMediaNotificationNow();
+                if (spokenConfirm) speakPriorityAnnouncement(fName);
+                Toast.makeText(this, "Radio: " + fName, Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } catch (Exception ignored) {}
+
+        // 4. Smart Bank Profiles (matches ANY saved or custom profile dynamically!)
+        if (clean.contains("flip bank") || clean.contains("swap bank") || clean.contains("fast mode") || clean.equals("flip")) {
+            flipQuickBankProfileInWebView(this);
+            if (spokenConfirm) speakPriorityAnnouncement("Flipping banks");
+            return;
+        }
+        try {
+            JSONObject st = loadBankProfilesState();
+            JSONArray profs = st.optJSONArray("profiles");
+            if (profs != null) {
+                for (int i = 0; i < profs.length(); i++) {
+                    JSONObject p = profs.optJSONObject(i);
+                    if (p == null) continue;
+                    String pId = p.optString("id", "").toLowerCase(Locale.ROOT);
+                    String pName = p.optString("name", "").trim();
+                    String pNameLow = pName.toLowerCase(Locale.ROOT);
+                    boolean match = (!pId.isEmpty() && clean.contains(pId))
+                            || (!pNameLow.isEmpty() && clean.contains(pNameLow))
+                            || ("away".equals(pId) && (clean.contains("away") || clean.contains("recording mode")))
+                            || ("listening".equals(pId) && clean.contains("listen"))
+                            || ("all".equals(pId) && (clean.contains("all bank") || clean.contains("full mode")))
+                            || ("airband".equals(pId) && (clean.contains("airband") || clean.contains("air band") || clean.contains("planes")));
+                    if (match) {
+                        JSONArray ba = p.optJSONArray("banks");
+                        StringBuilder csv = new StringBuilder();
+                        if (ba != null) {
+                            for (int j = 0; j < ba.length(); j++) {
+                                if (csv.length() > 0) csv.append(",");
+                                csv.append(ba.optString(j, "").trim());
+                            }
+                        }
+                        if (csv.length() > 0) {
+                            applyBankProfileInWebView(this, csv.toString(), pName);
+                            if (spokenConfirm) speakPriorityAnnouncement(pName + " profile");
+                            return;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        // 5. Individual Bank Toggle ("bank 6", "toggle bank seven", etc.)
+        if (clean.contains("bank")) {
+            String normNum = clean
+                    .replace("zero", "0").replace("ten", "0")
+                    .replace("one", "1").replace("two", "2").replace("three", "3")
+                    .replace("four", "4").replace("five", "5").replace("six", "6")
+                    .replace("seven", "7").replace("eight", "8").replace("nine", "9");
+            Matcher m = Pattern.compile("bank\\s*([0-9])").matcher(normNum);
+            if (m.find()) {
+                final String bk = m.group(1);
+                final Map<String, String> btnMap = new HashMap<>();
+                btnMap.put("1", "ScannerButton6"); btnMap.put("2", "ScannerButton10");
+                btnMap.put("3", "ScannerButton14"); btnMap.put("4", "ScannerButton7");
+                btnMap.put("5", "ScannerButton11"); btnMap.put("6", "ScannerButton15");
+                btnMap.put("7", "ScannerButton8"); btnMap.put("8", "ScannerButton12");
+                btnMap.put("9", "ScannerButton16"); btnMap.put("0", "ScannerButton13");
+                String btnId = btnMap.get(bk);
+                if (btnId != null && webView != null) {
+                    webView.evaluateJavascript("try{if(typeof triggerScannerElement==='function')triggerScannerElement('" + btnId + "');if(typeof showDisplayHud==='function')showDisplayHud('VOICE: BANK " + bk + "',1400);}catch(e){}", null);
+                    if (spokenConfirm) speakPriorityAnnouncement("Bank " + bk);
+                    Toast.makeText(this, "Toggled Bank " + bk, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+        }
+
+        // 6. Scanner Hardware Keys, Smart Home & Views
+        if (clean.contains("hold") || clean.contains("resume")) {
+            if (webView != null) webView.evaluateJavascript("try{if(typeof triggerScannerElement==='function')triggerScannerElement('LowerButton');if(typeof showDisplayHud==='function')showDisplayHud('VOICE: HOLD / RES',1300);}catch(e){}", null);
+            if (spokenConfirm) speakPriorityAnnouncement("Hold");
+            return;
+        }
+        if (clean.contains("lock out") || clean.contains("lockout")) {
+            if (webView != null) webView.evaluateJavascript("try{if(typeof triggerScannerElement==='function')triggerScannerElement('ScannerButton5');if(typeof showDisplayHud==='function')showDisplayHud('VOICE: LOCK OUT',1300);}catch(e){}", null);
+            if (spokenConfirm) speakPriorityAnnouncement("Locked out");
+            return;
+        }
+        if (clean.equals("scan") || clean.contains("start scan")) {
+            if (webView != null) webView.evaluateJavascript("try{if(typeof triggerScannerElement==='function')triggerScannerElement('UpperButton');if(typeof showDisplayHud==='function')showDisplayHud('VOICE: SCAN',1300);}catch(e){}", null);
+            if (spokenConfirm) speakPriorityAnnouncement("Scanning");
+            return;
+        }
+        if (clean.contains("reconnect")) {
+            manualReconnectAudio();
+            return;
+        }
+        if (clean.contains("light") || clean.contains("lamp") || clean.contains("smart")) {
+            boolean turnOn = clean.contains(" on") || (!clean.contains(" off") && !bedroomLampOn);
+            triggerAlexaWebhook(turnOn);
+            return;
+        }
+        if (clean.contains("archive") || clean.contains("recording")) {
+            openPlayerActivityMode("archive");
+            return;
+        }
+        if (clean.contains("stat")) {
+            showScannerStatsDialogOn(this);
+            return;
+        }
+
+        Toast.makeText(this, "Unknown command: " + rawCmd, Toast.LENGTH_SHORT).show();
+        if (spokenConfirm) speakPriorityAnnouncement("Command not recognised");
     }
 
     private void toggleScannerAudioFromBt() {
@@ -2922,6 +3226,13 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE_CMD && resultCode == RESULT_OK && data != null) {
+            java.util.ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (matches != null && !matches.isEmpty() && matches.get(0) != null) {
+                handleVoiceOrExternalCommand(matches.get(0), true);
+            }
+            return;
+        }
         if (requestCode == REQ_LOAD_JSON && resultCode == RESULT_OK && data != null && data.getData() != null) {
             try {
                 InputStream is = getContentResolver().openInputStream(data.getData());
@@ -2979,6 +3290,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         @JavascriptInterface
         public void reconnectAudioNow() {
             manualReconnectAudio();
+        }
+
+        @JavascriptInterface
+        public void startVoiceCommand() {
+            mainHandler.post(() -> startInAppVoiceCommand());
         }
 
         @JavascriptInterface
@@ -4952,13 +5268,27 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          }\n");
         js.append("        };\n");
 
-        js.append("        freshVBtn.addEventListener('click', function() {\n");
-        js.append("          if (navigator.vibrate) navigator.vibrate(25);\n");
-        js.append("          window.__setVoiceReadoutState(!window.__voiceReadoutEnabled, true, true);\n");
-        js.append("          if (window.__voiceReadoutEnabled) {\n");
-        js.append("            window.__speakTextAfterRx('Voice readout on', true);\n");
-        js.append("          }\n");
-        js.append("        });\n");
+        js.append("        (function(){ var vt=null, vlp=false;\n");
+        js.append("          var cl=function(){ if(vt){ clearTimeout(vt); vt=null; } };\n");
+        js.append("          freshVBtn.addEventListener('pointerdown', function(e){\n");
+        js.append("            if(e.type==='mousedown'&&e.button!==0)return; cl(); vlp=false;\n");
+        js.append("            vt=setTimeout(function(){\n");
+        js.append("              vt=null; vlp=true; if(navigator.vibrate)navigator.vibrate(40);\n");
+        js.append("              if(window.AndroidApp&&window.AndroidApp.startVoiceCommand)window.AndroidApp.startVoiceCommand();\n");
+        js.append("            }, 520);\n");
+        js.append("          });\n");
+        js.append("          freshVBtn.addEventListener('pointerup', function(){\n");
+        js.append("            var shortTap=(vt!==null); cl();\n");
+        js.append("            if(shortTap&&!vlp){\n");
+        js.append("              if(navigator.vibrate)navigator.vibrate(25);\n");
+        js.append("              window.__setVoiceReadoutState(!window.__voiceReadoutEnabled, true, true);\n");
+        js.append("              if(window.__voiceReadoutEnabled){ window.__speakTextAfterRx('Voice readout on', true); }\n");
+        js.append("            }\n");
+        js.append("          });\n");
+        js.append("          freshVBtn.addEventListener('pointerleave', cl);\n");
+        js.append("          freshVBtn.addEventListener('pointercancel', cl);\n");
+        js.append("          freshVBtn.addEventListener('contextmenu', function(e){ e.preventDefault(); });\n");
+        js.append("        })();\n");
         js.append("      }\n");
         js.append("    }\n");
 
