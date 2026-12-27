@@ -2449,11 +2449,29 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
+    private static String normalizeVoiceMatchText(String s) {
+        if (s == null) return "";
+        String t = s.trim().toLowerCase(Locale.ROOT)
+                .replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
+        t = t.replaceAll("\\bzero\\b", "0")
+                .replaceAll("\\bone\\b", "1")
+                .replaceAll("\\btwo\\b", "2")
+                .replaceAll("\\bthree\\b", "3")
+                .replaceAll("\\bfour\\b", "4")
+                .replaceAll("\\bfive\\b", "5")
+                .replaceAll("\\bsix\\b", "6")
+                .replaceAll("\\bseven\\b", "7")
+                .replaceAll("\\beight\\b", "8")
+                .replaceAll("\\bnine\\b", "9");
+        return t;
+    }
+
     private void handleVoiceOrExternalCommand(final String rawCmd, final boolean spokenConfirm) {
         if (rawCmd == null || rawCmd.trim().isEmpty()) return;
         String resolved = rawCmd.trim();
         try {
             String lowIn = resolved.toLowerCase(Locale.ROOT).replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
+            String numIn = normalizeVoiceMatchText(resolved);
             JSONArray aliases = loadVoiceCommandAliases();
             String bestAct = "";
             int bestLen = 0;
@@ -2461,9 +2479,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                 JSONObject o = aliases.optJSONObject(i);
                 if (o == null) continue;
                 String ph = o.optString("phrase", "").trim().toLowerCase(Locale.ROOT).replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
+                String phNum = normalizeVoiceMatchText(ph);
                 String ac = o.optString("action", "").trim();
                 if (ph.isEmpty() || ac.isEmpty()) continue;
-                if ((lowIn.equals(ph) || lowIn.contains(ph)) && ph.length() > bestLen) {
+                boolean matched = lowIn.equals(ph) || lowIn.contains(ph) || numIn.equals(phNum) || numIn.contains(phNum);
+                if (matched && ph.length() > bestLen) {
                     bestLen = ph.length();
                     bestAct = ac;
                 }
@@ -2471,7 +2491,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (!bestAct.isEmpty()) resolved = bestAct;
         } catch (Exception ignored) {}
 
-        final String clean = resolved.trim().toLowerCase(Locale.ROOT)
+        final String resolvedLow = resolved.trim().toLowerCase(Locale.ROOT);
+        final String clean = resolvedLow
                 .replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
         playBtTapBeep(ToneGenerator.TONE_PROP_ACK, 100);
 
@@ -2571,11 +2592,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                 for (int i = 0; i < profs.length(); i++) {
                     JSONObject p = profs.optJSONObject(i);
                     if (p == null) continue;
-                    String pId = p.optString("id", "").toLowerCase(Locale.ROOT);
+                    String pId = p.optString("id", "").trim().toLowerCase(Locale.ROOT);
+                    String pIdNorm = pId.replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
                     String pName = p.optString("name", "").trim();
-                    String pNameLow = pName.toLowerCase(Locale.ROOT);
-                    boolean match = (!pId.isEmpty() && clean.contains(pId))
-                            || (!pNameLow.isEmpty() && clean.contains(pNameLow))
+                    String pNameLow = pName.toLowerCase(Locale.ROOT).replace("_", " ").replace("-", " ").replaceAll("\\s+", " ");
+                    String pNameNum = normalizeVoiceMatchText(pName);
+                    String cleanNum = normalizeVoiceMatchText(clean);
+                    boolean match = (!pId.isEmpty() && (resolvedLow.equals(pId) || resolvedLow.contains(pId) || clean.contains(pIdNorm)))
+                            || (!pNameLow.isEmpty() && (clean.contains(pNameLow) || cleanNum.equals(pNameNum) || cleanNum.contains(pNameNum)))
                             || ("away".equals(pId) && (clean.contains("away") || clean.contains("recording mode")))
                             || ("listening".equals(pId) && clean.contains("listen"))
                             || ("all".equals(pId) && (clean.contains("all bank") || clean.contains("full mode")))
