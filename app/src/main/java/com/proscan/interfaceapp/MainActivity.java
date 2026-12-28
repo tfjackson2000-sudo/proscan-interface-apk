@@ -2681,7 +2681,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             root.put("voice_readout_on", prefs.getBoolean("voice_readout_on", false));
             root.put("sig_meter_style", prefs.getInt("sig_meter_style", 0));
             root.put("scanner_lite_on", prefs.getBoolean("scanner_lite_on", false));
-            root.put("scanner_dsp_on", prefs.getBoolean("scanner_dsp_on", true));
+            int dspModePref = prefs.contains("scanner_dsp_mode")
+                    ? Math.max(0, Math.min(3, prefs.getInt("scanner_dsp_mode", 1)))
+                    : (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
+            root.put("scanner_dsp_on", dspModePref > 0);
+            root.put("scanner_dsp_mode", dspModePref);
             int arcDeckPref = prefs.getInt("archive_deck_idx", 0);
             int radDeckPref = prefs.getInt("radio_deck_idx", arcDeckPref);
             root.put("archive_deck_idx", arcDeckPref);
@@ -2735,7 +2739,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             ws.put("proscan_voice_readout_v1", String.valueOf(prefs.getBoolean("voice_readout_on", false)));
             ws.put("proscan_sig_meter_style_v1", String.valueOf(prefs.getInt("sig_meter_style", 0)));
             ws.put("proscan_scanner_lite_v1", String.valueOf(prefs.getBoolean("scanner_lite_on", false)));
-            ws.put("proscan_scanner_dsp_v1", String.valueOf(prefs.getBoolean("scanner_dsp_on", true)));
+            int dspModeWs = prefs.contains("scanner_dsp_mode")
+                    ? Math.max(0, Math.min(3, prefs.getInt("scanner_dsp_mode", 1)))
+                    : (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
+            ws.put("proscan_scanner_dsp_v1", String.valueOf(dspModeWs > 0));
+            ws.put("proscan_scanner_dsp_mode_v1", String.valueOf(dspModeWs));
             ws.put("proscan_deck_idx", String.valueOf(arcDeckPref));
             ws.put("proscan_archive_deck_idx", String.valueOf(arcDeckPref));
             ws.put("proscan_radio_deck_idx", String.valueOf(radDeckPref));
@@ -2868,10 +2876,24 @@ public class MainActivity extends Activity implements SensorEventListener {
             } else if (webStorage != null && webStorage.has("proscan_scanner_lite_v1")) {
                 ed.putBoolean("scanner_lite_on", "true".equals(webStorage.optString("proscan_scanner_lite_v1", "false")));
             }
-            if (root.has("scanner_dsp_on")) {
-                ed.putBoolean("scanner_dsp_on", root.optBoolean("scanner_dsp_on", true));
+            if (root.has("scanner_dsp_mode")) {
+                int dm = Math.max(0, Math.min(3, root.optInt("scanner_dsp_mode", 1)));
+                ed.putInt("scanner_dsp_mode", dm);
+                ed.putBoolean("scanner_dsp_on", dm > 0);
+            } else if (webStorage != null && webStorage.has("proscan_scanner_dsp_mode_v1")) {
+                try {
+                    int dm = Math.max(0, Math.min(3, Integer.parseInt(webStorage.optString("proscan_scanner_dsp_mode_v1", "1"))));
+                    ed.putInt("scanner_dsp_mode", dm);
+                    ed.putBoolean("scanner_dsp_on", dm > 0);
+                } catch (Exception ignored) {}
+            } else if (root.has("scanner_dsp_on")) {
+                boolean dOn = root.optBoolean("scanner_dsp_on", true);
+                ed.putBoolean("scanner_dsp_on", dOn);
+                ed.putInt("scanner_dsp_mode", dOn ? 1 : 0);
             } else if (webStorage != null && webStorage.has("proscan_scanner_dsp_v1")) {
-                ed.putBoolean("scanner_dsp_on", !"false".equals(webStorage.optString("proscan_scanner_dsp_v1", "true")));
+                boolean dOn = !"false".equals(webStorage.optString("proscan_scanner_dsp_v1", "true"));
+                ed.putBoolean("scanner_dsp_on", dOn);
+                ed.putInt("scanner_dsp_mode", dOn ? 1 : 0);
             }
             if (root.has("archive_deck_idx")) {
                 ed.putInt("archive_deck_idx", root.optInt("archive_deck_idx", 0));
@@ -3260,7 +3282,14 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         @JavascriptInterface
         public void setScannerDspPref(final boolean enabled) {
-            prefs.edit().putBoolean("scanner_dsp_on", enabled).apply();
+            prefs.edit().putBoolean("scanner_dsp_on", enabled).putInt("scanner_dsp_mode", enabled ? 1 : 0).apply();
+        }
+
+        @JavascriptInterface
+        public void setScannerDspModePref(final int mode) {
+            final int clamped = Math.max(0, Math.min(3, mode));
+            prefs.edit().putInt("scanner_dsp_mode", clamped).putBoolean("scanner_dsp_on", clamped > 0).apply();
+            mainHandler.post(() -> saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), false));
         }
 
         @JavascriptInterface
@@ -3290,8 +3319,16 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (ws.has("proscan_scanner_lite_v1")) {
                     ed.putBoolean("scanner_lite_on", "true".equals(ws.optString("proscan_scanner_lite_v1", "false")));
                 }
-                if (ws.has("proscan_scanner_dsp_v1")) {
-                    ed.putBoolean("scanner_dsp_on", !"false".equals(ws.optString("proscan_scanner_dsp_v1", "true")));
+                if (ws.has("proscan_scanner_dsp_mode_v1")) {
+                    try {
+                        int dm = Math.max(0, Math.min(3, Integer.parseInt(ws.optString("proscan_scanner_dsp_mode_v1", "1"))));
+                        ed.putInt("scanner_dsp_mode", dm);
+                        ed.putBoolean("scanner_dsp_on", dm > 0);
+                    } catch (Exception ignored) {}
+                } else if (ws.has("proscan_scanner_dsp_v1")) {
+                    boolean dOn = !"false".equals(ws.optString("proscan_scanner_dsp_v1", "true"));
+                    ed.putBoolean("scanner_dsp_on", dOn);
+                    ed.putInt("scanner_dsp_mode", dOn ? 1 : 0);
                 }
                 int arcDeckPref = prefs.getInt("archive_deck_idx", 0);
                 int radDeckPref = prefs.getInt("radio_deck_idx", arcDeckPref);
@@ -3335,7 +3372,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                 root.put("voice_readout_on", prefs.getBoolean("voice_readout_on", false));
                 root.put("sig_meter_style", prefs.getInt("sig_meter_style", 0));
                 root.put("scanner_lite_on", prefs.getBoolean("scanner_lite_on", false));
-                root.put("scanner_dsp_on", prefs.getBoolean("scanner_dsp_on", true));
+                int syncDspMode = prefs.contains("scanner_dsp_mode")
+                        ? Math.max(0, Math.min(3, prefs.getInt("scanner_dsp_mode", 1)))
+                        : (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
+                root.put("scanner_dsp_on", syncDspMode > 0);
+                root.put("scanner_dsp_mode", syncDspMode);
                 root.put("archive_deck_idx", arcDeckPref);
                 root.put("radio_deck_idx", radDeckPref);
                 String curRoutines = prefs.getString("radio_routines_json", "");
@@ -3662,7 +3703,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         boolean voicePref = prefs.getBoolean("voice_readout_on", false);
         int meterPref = prefs.getInt("sig_meter_style", -1);
         int litePref = prefs.contains("scanner_lite_on") ? (prefs.getBoolean("scanner_lite_on", false) ? 1 : 0) : -1;
-        int dspPref = prefs.contains("scanner_dsp_on") ? (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0) : -1;
+        int dspModePref = prefs.contains("scanner_dsp_mode")
+                ? Math.max(0, Math.min(3, prefs.getInt("scanner_dsp_mode", 1)))
+                : (prefs.contains("scanner_dsp_on") ? (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0) : -1);
         String safeNativeLastSkin = JSONObject.quote(prefs.getString("last_skin_id", ""));
 
         StringBuilder js = new StringBuilder();
@@ -3841,6 +3884,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        'html[data-scanner-lite=\"true\"] .top-right-group .btn{font-size:12px!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .scanner-nav-6{grid-template-columns:repeat(3,minmax(0,1fr))!important;height:40px!important;gap:7px!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .scanner-nav-6 .btn{font-size:12px!important;font-weight:900!important;letter-spacing:0.5px!important;}' +\n");
+        js.append("        '#btn-scanner-dsp.nr-med{border-color:#38bdf8!important;color:#e0f2fe!important;box-shadow:0 0 8px rgba(56,189,248,0.45)!important;}' +\n");
+        js.append("        '#btn-scanner-dsp.nr-max{border-color:#10b981!important;color:#d1fae5!important;box-shadow:0 0 10px rgba(16,185,129,0.55)!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] #proscan-login-open, html[data-scanner-lite=\"true\"] #btn-brand-open, html[data-scanner-lite=\"true\"] #btn-scanner-dsp{display:none!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(n+4){display:none!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .essential-controls{grid-template-columns:repeat(3,minmax(0,1fr))!important;grid-auto-rows:44px!important;gap:7px!important;}' +\n");
@@ -4640,7 +4685,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          var snap = origCaptureSnap.apply(this, arguments) || {};\n");
         js.append("          snap.sigMeterStyle = (typeof window.__sigMeterStyle === 'number') ? window.__sigMeterStyle : (parseInt(localStorage.getItem('proscan_sig_meter_style_v1')||'0',10)||0);\n");
         js.append("          snap.liteMode = Boolean(window.__scannerLiteMode);\n");
-        js.append("          snap.scannerDsp = (typeof window.__scannerDspOn === 'boolean') ? window.__scannerDspOn : (localStorage.getItem('proscan_scanner_dsp_v1') !== 'false');\n");
+        js.append("          snap.scannerDspMode = (typeof window.__scannerDspMode === 'number') ? window.__scannerDspMode : (window.__scannerDspOn ? 1 : 0);\n");
+        js.append("          snap.scannerDsp = snap.scannerDspMode > 0;\n");
         js.append("          snap.voiceOn = Boolean(window.__voiceReadoutEnabled || window.__vOn);\n");
         js.append("          return snap;\n");
         js.append("        };\n");
@@ -4654,7 +4700,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          if (snap) {\n");
         js.append("            if (typeof snap.sigMeterStyle === 'number' && typeof window.__applySigMeterStyle === 'function') window.__applySigMeterStyle(snap.sigMeterStyle, false);\n");
         js.append("            if (typeof snap.liteMode === 'boolean' && typeof window.__applyScannerLiteMode === 'function') window.__applyScannerLiteMode(snap.liteMode, false);\n");
-        js.append("            if (typeof snap.scannerDsp === 'boolean' && typeof window.__applyScannerDspState === 'function') window.__applyScannerDspState(snap.scannerDsp, false);\n");
+        js.append("            if (typeof snap.scannerDspMode === 'number' && typeof window.__applyScannerDspState === 'function') window.__applyScannerDspState(snap.scannerDspMode, false);\n");
+        js.append("            else if (typeof snap.scannerDsp === 'boolean' && typeof window.__applyScannerDspState === 'function') window.__applyScannerDspState(snap.scannerDsp ? 1 : 0, false);\n");
         js.append("            if (typeof snap.voiceOn === 'boolean' && typeof window.__setVoiceReadoutState === 'function') window.__setVoiceReadoutState(snap.voiceOn, false, true);\n");
         js.append("          }\n");
         js.append("          window.__restoringLastLook = prevRestore;\n");
@@ -4888,62 +4935,193 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        setTimeout(function() { if (window.AndroidApp) window.AndroidApp.openBroadcastRadio(); }, 160);\n");
         js.append("      });\n");
 
-        js.append("      var nativeDspPref = ").append(dspPref).append(";\n");
-        js.append("      window.__scannerDspOn = (nativeDspPref >= 0) ? (nativeDspPref === 1) : (localStorage.getItem('proscan_scanner_dsp_v1') !== 'false');\n");
+        js.append("      var nativeDspModePref = ").append(dspModePref).append(";\n");
+        js.append("      var lsDspModeRaw = localStorage.getItem('proscan_scanner_dsp_mode_v1');\n");
+        js.append("      var initDspModeVal = (nativeDspModePref >= 0) ? nativeDspModePref : ((lsDspModeRaw !== null && lsDspModeRaw !== '') ? (parseInt(lsDspModeRaw, 10) || 0) : (localStorage.getItem('proscan_scanner_dsp_v1') === 'false' ? 0 : 1));\n");
+        js.append("      window.__scannerDspMode = Math.max(0, Math.min(3, initDspModeVal));\n");
+        js.append("      window.__scannerDspOn = window.__scannerDspMode > 0;\n");
+        js.append("      window.__lastActiveDspMode = (window.__scannerDspMode > 0) ? window.__scannerDspMode : 2;\n");
+        js.append("      if (!window.__createSpectralNrNode) {\n");
+        js.append("        window.__createSpectralNrNode = function(ctx, getModeFn) {\n");
+        js.append("          var N = 256, H = 128, BINS = 129;\n");
+        js.append("          var rev = new Uint16Array(N);\n");
+        js.append("          for (var i = 0; i < N; i++) { var r = 0, x = i; for (var b = 0; b < 8; b++) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }\n");
+        js.append("          var twR = new Float32Array(H), twI = new Float32Array(H), win = new Float32Array(N);\n");
+        js.append("          for (var k = 0; k < H; k++) { var ang = -2 * Math.PI * k / N; twR[k] = Math.cos(ang); twI[k] = Math.sin(ang); }\n");
+        js.append("          for (var wi = 0; wi < N; wi++) { win[wi] = Math.sin(Math.PI * (wi + 0.5) / N); }\n");
+        js.append("          function fft(re, im, inv) {\n");
+        js.append("            for (var i = 0; i < N; i++) { var j = rev[i]; if (j > i) { var t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }\n");
+        js.append("            for (var size = 2; size <= N; size <<= 1) {\n");
+        js.append("              var half = size >> 1, step = N / size;\n");
+        js.append("              for (var s = 0; s < N; s += size) {\n");
+        js.append("                for (var m = 0, twIdx = 0; m < half; m++, twIdx += step) {\n");
+        js.append("                  var wr = twR[twIdx], wiVal = inv ? -twI[twIdx] : twI[twIdx];\n");
+        js.append("                  var p1 = s + m, p2 = p1 + half;\n");
+        js.append("                  var tr = wr * re[p2] - wiVal * im[p2], ti = wr * im[p2] + wiVal * re[p2];\n");
+        js.append("                  re[p2] = re[p1] - tr; im[p2] = im[p1] - ti; re[p1] += tr; im[p1] += ti;\n");
+        js.append("                }\n");
+        js.append("              }\n");
+        js.append("            }\n");
+        js.append("            if (inv) { var sc = 1 / N; for (var i2 = 0; i2 < N; i2++) { re[i2] *= sc; im[i2] *= sc; } }\n");
+        js.append("          }\n");
+        js.append("          var inBuf = new Float32Array(N), outOv = new Float32Array(H);\n");
+        js.append("          var re = new Float32Array(N), im = new Float32Array(N);\n");
+        js.append("          var noiseP = new Float32Array(BINS), prevOutP = new Float32Array(BINS);\n");
+        js.append("          var gainArr = new Float32Array(BINS), smGain = new Float32Array(BINS);\n");
+        js.append("          for (var gi = 0; gi < BINS; gi++) { noiseP[gi] = 1e-5; smGain[gi] = 1.0; }\n");
+        js.append("          var silentF = 10, learnF = 0, prevMode = 0;\n");
+        js.append("          var proc = ctx.createScriptProcessor(512, 1, 1);\n");
+        js.append("          proc.onaudioprocess = function(ev) {\n");
+        js.append("            var inp = ev.inputBuffer.getChannelData(0), out = ev.outputBuffer.getChannelData(0);\n");
+        js.append("            var mode = getModeFn ? getModeFn() : 0;\n");
+        js.append("            if (mode < 2) {\n");
+        js.append("              out.set(inp);\n");
+        js.append("              if (inp.length >= N) inBuf.set(inp.subarray(inp.length - N));\n");
+        js.append("              silentF = 10; prevMode = mode;\n");
+        js.append("              return;\n");
+        js.append("            }\n");
+        js.append("            if (prevMode < 2) { learnF = 5; outOv.fill(0); }\n");
+        js.append("            prevMode = mode;\n");
+        js.append("            var overSub = (mode === 3) ? 3.0 : 1.85;\n");
+        js.append("            var gFloor = (mode === 3) ? 0.04 : 0.12;\n");
+        js.append("            var alpha = (mode === 3) ? 0.95 : 0.93;\n");
+        js.append("            var gateFloor = (mode === 3) ? 0.12 : 0.32;\n");
+        js.append("            var sr = ctx.sampleRate || 48000;\n");
+        js.append("            var vLo = Math.max(1, Math.floor(300 * N / sr));\n");
+        js.append("            var vHi = Math.min(BINS - 2, Math.ceil(3600 * N / sr));\n");
+        js.append("            for (var off = 0; off < inp.length; off += H) {\n");
+        js.append("              inBuf.copyWithin(0, H);\n");
+        js.append("              for (var c = 0; c < H; c++) inBuf[H + c] = inp[off + c];\n");
+        js.append("              var fp = 0;\n");
+        js.append("              for (var s0 = 0; s0 < N; s0++) { var v0 = inBuf[s0]; fp += v0 * v0; }\n");
+        js.append("              fp /= N;\n");
+        js.append("              if (fp < 1e-8) {\n");
+        js.append("                silentF++;\n");
+        js.append("                for (var z = 0; z < H; z++) { out[off + z] = outOv[z]; outOv[z] = 0; }\n");
+        js.append("                continue;\n");
+        js.append("              }\n");
+        js.append("              if (silentF >= 8) { learnF = 5; }\n");
+        js.append("              silentF = 0;\n");
+        js.append("              for (var w0 = 0; w0 < N; w0++) { re[w0] = inBuf[w0] * win[w0]; im[w0] = 0; }\n");
+        js.append("              fft(re, im, false);\n");
+        js.append("              var peakSnr = 0;\n");
+        js.append("              for (var k = 0; k < BINS; k++) {\n");
+        js.append("                var P = re[k] * re[k] + im[k] * im[k];\n");
+        js.append("                if (learnF > 0) { noiseP[k] = (learnF === 5) ? P : (0.6 * noiseP[k] + 0.4 * P); }\n");
+        js.append("                else if (P < noiseP[k]) { noiseP[k] = 0.88 * noiseP[k] + 0.12 * P; }\n");
+        js.append("                else if (P < 2.2 * noiseP[k]) { noiseP[k] = 0.994 * noiseP[k] + 0.006 * P; }\n");
+        js.append("                else { noiseP[k] = 0.9992 * noiseP[k] + 0.0008 * P; }\n");
+        js.append("                var np = noiseP[k] * 1.65 + 1e-10;\n");
+        js.append("                var postSnr = P / np;\n");
+        js.append("                if (k >= vLo && k <= vHi && postSnr > peakSnr) peakSnr = postSnr;\n");
+        js.append("                var priorSnr = alpha * (prevOutP[k] / np) + (1 - alpha) * Math.max(0, postSnr - 1.0);\n");
+        js.append("                var g = priorSnr / (priorSnr + overSub);\n");
+        js.append("                if (g < gFloor) g = gFloor; else if (g > 1.0) g = 1.0;\n");
+        js.append("                gainArr[k] = g;\n");
+        js.append("              }\n");
+        js.append("              if (learnF > 0) learnF--;\n");
+        js.append("              var vadScale = (peakSnr < 4.2) ? (gateFloor + (1 - gateFloor) * Math.max(0, (peakSnr - 2.0) / 2.2)) : 1.0;\n");
+        js.append("              for (var k2 = 0; k2 < BINS; k2++) {\n");
+        js.append("                var gf = (k2 > 0 && k2 < BINS - 1) ? (0.2 * gainArr[k2 - 1] + 0.6 * gainArr[k2] + 0.2 * gainArr[k2 + 1]) : gainArr[k2];\n");
+        js.append("                var sg = 0.48 * smGain[k2] + 0.52 * (gf * vadScale);\n");
+        js.append("                if (sg < gFloor) sg = gFloor; else if (sg > 1.0) sg = 1.0;\n");
+        js.append("                smGain[k2] = sg;\n");
+        js.append("                re[k2] *= sg; im[k2] *= sg;\n");
+        js.append("                prevOutP[k2] = re[k2] * re[k2] + im[k2] * im[k2];\n");
+        js.append("                if (k2 > 0 && k2 < H) { re[N - k2] = re[k2]; im[N - k2] = -im[k2]; }\n");
+        js.append("              }\n");
+        js.append("              fft(re, im, true);\n");
+        js.append("              for (var oi = 0; oi < H; oi++) {\n");
+        js.append("                var sample = outOv[oi] + re[oi] * win[oi];\n");
+        js.append("                out[off + oi] = (sample > 1 ? 1 : (sample < -1 ? -1 : sample));\n");
+        js.append("                outOv[oi] = re[H + oi] * win[H + oi];\n");
+        js.append("              }\n");
+        js.append("            }\n");
+        js.append("          };\n");
+        js.append("          return proc;\n");
+        js.append("        };\n");
+        js.append("      }\n");
         js.append("      window.__applyScannerDspRouting = function() {\n");
         js.append("        if (!window.audioContext || !window.source || !window.analyser) return;\n");
         js.append("        if (!window.__dspNodes) {\n");
         js.append("          try {\n");
         js.append("            var ctx = window.audioContext;\n");
         js.append("            var hp = ctx.createBiquadFilter(); hp.type = 'highpass';\n");
-        js.append("            var peak = ctx.createBiquadFilter(); peak.type = 'peaking';\n");
         js.append("            var lp = ctx.createBiquadFilter(); lp.type = 'lowpass';\n");
+        js.append("            var nr = window.__createSpectralNrNode(ctx, function(){ return window.__scannerDspMode || 0; });\n");
+        js.append("            var peak = ctx.createBiquadFilter(); peak.type = 'peaking';\n");
         js.append("            var comp = ctx.createDynamicsCompressor();\n");
-        js.append("            comp.threshold.value = -24;\n");
-        js.append("            comp.knee.value = 8;\n");
-        js.append("            comp.ratio.value = 6;\n");
-        js.append("            comp.attack.value = 0.002;\n");
-        js.append("            comp.release.value = 0.20;\n");
-        js.append("            hp.connect(peak); peak.connect(lp); lp.connect(comp);\n");
+        js.append("            comp.knee.value = 8; comp.attack.value = 0.002; comp.release.value = 0.20;\n");
+        js.append("            hp.connect(lp); lp.connect(nr); nr.connect(peak); peak.connect(comp);\n");
         js.append("            window.source.disconnect();\n");
         js.append("            window.source.connect(hp);\n");
         js.append("            comp.connect(window.analyser);\n");
-        js.append("            window.__dspNodes = { hp: hp, peak: peak, lp: lp, comp: comp };\n");
+        js.append("            window.__dspNodes = { hp: hp, lp: lp, nr: nr, peak: peak, comp: comp };\n");
         js.append("          } catch(e) {}\n");
         js.append("        }\n");
         js.append("        if (window.__dspNodes) {\n");
         js.append("          try {\n");
-        js.append("            window.__dspNodes.hp.frequency.value = window.__scannerDspOn ? 340 : 40;\n");
-        js.append("            window.__dspNodes.peak.frequency.value = 2150;\n");
+        js.append("            var m = window.__scannerDspMode || 0;\n");
+        js.append("            window.__dspNodes.hp.frequency.value = (m === 0) ? 35 : (m === 1 ? 340 : (m === 2 ? 300 : 320));\n");
+        js.append("            window.__dspNodes.lp.frequency.value = (m === 0) ? 16000 : (m === 1 ? 3900 : (m === 2 ? 3700 : 3400));\n");
+        js.append("            window.__dspNodes.peak.frequency.value = (m === 3) ? 2100 : 2150;\n");
         js.append("            window.__dspNodes.peak.Q.value = 1.1;\n");
-        js.append("            window.__dspNodes.peak.gain.value = window.__scannerDspOn ? 8.5 : 0;\n");
-        js.append("            window.__dspNodes.lp.frequency.value = window.__scannerDspOn ? 3900 : 16000;\n");
+        js.append("            window.__dspNodes.peak.gain.value = (m === 0) ? 0 : (m === 1 ? 8.5 : (m === 2 ? 7.0 : 7.5));\n");
+        js.append("            window.__dspNodes.comp.threshold.value = (m === 0) ? 0 : (m === 1 ? -24 : (m === 2 ? -22 : -20));\n");
+        js.append("            window.__dspNodes.comp.ratio.value = (m === 0) ? 1 : (m === 1 ? 6 : (m === 2 ? 4.5 : 4.0));\n");
         js.append("          } catch(e) {}\n");
         js.append("        }\n");
         js.append("      };\n");
 
         js.append("      var dspBtn = document.createElement('button');\n");
         js.append("      dspBtn.id = 'btn-scanner-dsp'; dspBtn.className = 'btn'; dspBtn.type = 'button';\n");
-        js.append("      function syncDspBtnUi(active) {\n");
-        js.append("        dspBtn.classList.toggle('active', active);\n");
-        js.append("        dspBtn.innerText = active ? 'DSP: ON' : 'DSP: OFF';\n");
+        js.append("      var dspLabels = ['DSP: OFF', 'DSP: EQ', 'NR: MED', 'NR: MAX'];\n");
+        js.append("      var dspHudLabels = ['DSP / NR: OFF', 'DSP: VOICE EQ', 'NOISE REDUCTION: MED', 'NOISE REDUCTION: MAX'];\n");
+        js.append("      function syncDspBtnUi(mode) {\n");
+        js.append("        dspBtn.classList.toggle('active', mode > 0);\n");
+        js.append("        dspBtn.classList.toggle('nr-med', mode === 2);\n");
+        js.append("        dspBtn.classList.toggle('nr-max', mode === 3);\n");
+        js.append("        dspBtn.innerText = dspLabels[mode] || 'DSP: OFF';\n");
         js.append("      }\n");
-        js.append("      window.__applyScannerDspState = function(active, showHudMsg) {\n");
-        js.append("        window.__scannerDspOn = Boolean(active);\n");
-        js.append("        localStorage.setItem('proscan_scanner_dsp_v1', String(window.__scannerDspOn));\n");
-        js.append("        if (window.AndroidApp && window.AndroidApp.setScannerDspPref) window.AndroidApp.setScannerDspPref(window.__scannerDspOn);\n");
-        js.append("        syncDspBtnUi(window.__scannerDspOn);\n");
+        js.append("      window.__applyScannerDspState = function(modeOrBool, showHudMsg) {\n");
+        js.append("        var m = (typeof modeOrBool === 'boolean') ? (modeOrBool ? 1 : 0) : (parseInt(modeOrBool, 10) || 0);\n");
+        js.append("        m = Math.max(0, Math.min(3, m));\n");
+        js.append("        window.__scannerDspMode = m;\n");
+        js.append("        window.__scannerDspOn = m > 0;\n");
+        js.append("        if (m > 0) window.__lastActiveDspMode = m;\n");
+        js.append("        localStorage.setItem('proscan_scanner_dsp_mode_v1', String(m));\n");
+        js.append("        localStorage.setItem('proscan_scanner_dsp_v1', String(m > 0));\n");
+        js.append("        if (window.AndroidApp && window.AndroidApp.setScannerDspModePref) window.AndroidApp.setScannerDspModePref(m);\n");
+        js.append("        else if (window.AndroidApp && window.AndroidApp.setScannerDspPref) window.AndroidApp.setScannerDspPref(m > 0);\n");
+        js.append("        syncDspBtnUi(m);\n");
         js.append("        window.__applyScannerDspRouting();\n");
         js.append("        if (showHudMsg && typeof showDisplayHud === 'function') {\n");
-        js.append("          showDisplayHud('DSP CLARITY: ' + (window.__scannerDspOn ? 'ON' : 'OFF'), 1300);\n");
+        js.append("          showDisplayHud(dspHudLabels[m] || 'DSP: OFF', 1400);\n");
         js.append("        }\n");
         js.append("        if (window.__scheduleSaveLastLook) window.__scheduleSaveLastLook();\n");
         js.append("      };\n");
-        js.append("      syncDspBtnUi(window.__scannerDspOn);\n");
-        js.append("      dspBtn.addEventListener('click', function() {\n");
-        js.append("        if (navigator.vibrate) navigator.vibrate(20);\n");
-        js.append("        window.__applyScannerDspState(!window.__scannerDspOn, true);\n");
+        js.append("      syncDspBtnUi(window.__scannerDspMode);\n");
+        js.append("      var dspHoldT = null, dspLongFired = false;\n");
+        js.append("      dspBtn.addEventListener('pointerdown', function(ev) {\n");
+        js.append("        if (ev.type === 'mousedown' && ev.button !== 0) return;\n");
+        js.append("        clearTimeout(dspHoldT); dspLongFired = false;\n");
+        js.append("        dspHoldT = setTimeout(function() {\n");
+        js.append("          dspHoldT = null; dspLongFired = true;\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(35);\n");
+        js.append("          var nxt = (window.__scannerDspMode > 0) ? 0 : (window.__lastActiveDspMode || 2);\n");
+        js.append("          window.__applyScannerDspState(nxt, true);\n");
+        js.append("        }, 500);\n");
         js.append("      });\n");
+        js.append("      dspBtn.addEventListener('pointerup', function() {\n");
+        js.append("        var wasTap = dspHoldT !== null; clearTimeout(dspHoldT); dspHoldT = null;\n");
+        js.append("        if (wasTap && !dspLongFired) {\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("          window.__applyScannerDspState((window.__scannerDspMode + 1) % 4, true);\n");
+        js.append("        }\n");
+        js.append("      });\n");
+        js.append("      dspBtn.addEventListener('pointerleave', function() { clearTimeout(dspHoldT); dspHoldT = null; });\n");
+        js.append("      dspBtn.addEventListener('pointercancel', function() { clearTimeout(dspHoldT); dspHoldT = null; });\n");
+        js.append("      dspBtn.addEventListener('contextmenu', function(e) { e.preventDefault(); });\n");
         js.append("      rowParent.appendChild(dspBtn);\n");
         js.append("    }\n");
 
@@ -5471,8 +5649,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        if (initMeter >= 0 && typeof window.__applySigMeterStyle === 'function') window.__applySigMeterStyle(initMeter, false);\n");
         js.append("        var initLite = ").append(litePref).append(";\n");
         js.append("        if (initLite >= 0 && typeof window.__applyScannerLiteMode === 'function') window.__applyScannerLiteMode(initLite === 1, false);\n");
-        js.append("        var initDsp = ").append(dspPref).append(";\n");
-        js.append("        if (initDsp >= 0 && typeof window.__applyScannerDspState === 'function') window.__applyScannerDspState(initDsp === 1, false);\n");
+        js.append("        var initDspMode = ").append(dspModePref).append(";\n");
+        js.append("        if (initDspMode >= 0 && typeof window.__applyScannerDspState === 'function') window.__applyScannerDspState(initDspMode, false);\n");
         js.append("        var initVoice = ").append(voicePref).append(";\n");
         js.append("        if (typeof window.__setVoiceReadoutState === 'function') window.__setVoiceReadoutState(initVoice, false, false);\n");
         js.append("      } catch(e) {}\n");
