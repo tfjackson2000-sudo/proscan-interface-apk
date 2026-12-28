@@ -74,6 +74,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -182,7 +183,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (tts != null) {
                 if (Build.VERSION.SDK_INT >= 21) {
                     Bundle params = new Bundle();
-                    params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.55f);
+                    params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, getSavedTtsVolume(prefs));
                     result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, uttId);
                 } else {
                     result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null);
@@ -964,6 +965,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private volatile String recorderAlertMsg = "";
     private volatile int unreadArchiveCount = 0;
     private volatile String cachedBankNamesJson = "{}";
+    private volatile String cachedChannelBanksJson = "{}";
+    private volatile String cachedFreqBanksJson = "{}";
+    private static final String DEFAULT_DSP_NR_BANKS_CSV = "1,2,3,4,5,8,9,0";
     private volatile long lastConnHealthCheckMs = 0L;
     private volatile boolean pendingOpenArchiveFromNotif = false;
     private final Map<String, String> notifiedRecTranscripts = new HashMap<>();
@@ -1423,6 +1427,12 @@ public class MainActivity extends Activity implements SensorEventListener {
                 .show();
     }
 
+    public static float getSavedTtsVolume(SharedPreferences sp) {
+        int pct = (sp != null) ? sp.getInt("tts_volume_pct", 55) : 55;
+        pct = Math.max(10, Math.min(100, pct));
+        return pct / 100.0f;
+    }
+
     public static void applySavedTtsVoiceToEngine(TextToSpeech engine, SharedPreferences sp) {
         if (engine == null) return;
         try {
@@ -1838,6 +1848,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             String recMsg = "";
             int unreadRecs = unreadArchiveCount;
             String bankJson = cachedBankNamesJson;
+            String chBanksJson = cachedChannelBanksJson;
+            String fqBanksJson = cachedFreqBanksJson;
             JSONArray latestRecs = null;
             String statusHost = "";
             HttpURLConnection c = null;
@@ -1864,6 +1876,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                             recMsg = jo.optString("recordingAlertMsg", "");
                             JSONObject bn = jo.optJSONObject("bankNames");
                             if (bn != null && bn.length() > 0) bankJson = bn.toString();
+                            JSONObject cb = jo.optJSONObject("channelBanks");
+                            if (cb != null && cb.length() > 0) chBanksJson = cb.toString();
+                            JSONObject fb = jo.optJSONObject("freqBanks");
+                            if (fb != null && fb.length() > 0) fqBanksJson = fb.toString();
                             latestRecs = jo.optJSONArray("latestRecs");
                             int rc = jo.optInt("recCount", -1);
                             if (rc >= 0) {
@@ -1898,11 +1914,15 @@ public class MainActivity extends Activity implements SensorEventListener {
             transcriberOnline = aiOk;
             unreadArchiveCount = unreadRecs;
             cachedBankNamesJson = bankJson;
+            cachedChannelBanksJson = chBanksJson;
+            cachedFreqBanksJson = fqBanksJson;
             final boolean finalAiOk = aiOk;
             final boolean finalRecAlert = recAlert;
             final String finalRecMsg = recMsg;
             final int finalUnread = unreadRecs;
             final String finalBankJson = bankJson;
+            final String finalChBanksJson = chBanksJson;
+            final String finalFqBanksJson = fqBanksJson;
             final JSONArray finalLatestRecs = latestRecs;
             final String finalStatusHost = statusHost;
             mainHandler.post(() -> {
@@ -1912,7 +1932,8 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (webView != null) {
                     webView.evaluateJavascript(
                             "try{if(window.__updateArchiveBadge)window.__updateArchiveBadge(" + finalUnread + ");" +
-                            "if(window.__applyApkBankLabels)window.__applyApkBankLabels(" + JSONObject.quote(finalBankJson) + ");}catch(e){}",
+                            "if(window.__applyApkBankLabels)window.__applyApkBankLabels(" + JSONObject.quote(finalBankJson) + ");" +
+                            "if(window.__setDspBankLookup)window.__setDspBankLookup(" + JSONObject.quote(finalChBanksJson) + "," + JSONObject.quote(finalFqBanksJson) + ");}catch(e){}",
                             null
                     );
                 }
@@ -2697,6 +2718,10 @@ public class MainActivity extends Activity implements SensorEventListener {
             root.put("bt_action_prev", prefs.getString("bt_action_prev", "prev_station"));
             root.put("tts_voice_name", prefs.getString("tts_voice_name", ""));
             root.put("tts_speech_rate", (double) prefs.getFloat("tts_speech_rate", 1.0f));
+            root.put("tts_volume_pct", Math.max(10, Math.min(100, prefs.getInt("tts_volume_pct", 55))));
+            root.put("nr_strength_pct", Math.max(0, Math.min(100, prefs.getInt("nr_strength_pct", 55))));
+            root.put("dsp_eq_pct", Math.max(0, Math.min(100, prefs.getInt("dsp_eq_pct", 75))));
+            root.put("dsp_nr_banks_csv", prefs.getString("dsp_nr_banks_csv", DEFAULT_DSP_NR_BANKS_CSV));
             root.put("last_skin_id", prefs.getString("last_skin_id", ""));
             root.put("last_radio_name", prefs.getString("last_radio_name", ""));
             root.put("last_radio_url", prefs.getString("last_radio_url", ""));
@@ -2744,6 +2769,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                     : (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
             ws.put("proscan_scanner_dsp_v1", String.valueOf(dspModeWs > 0));
             ws.put("proscan_scanner_dsp_mode_v1", String.valueOf(dspModeWs));
+            ws.put("proscan_nr_strength_pct_v1", String.valueOf(Math.max(0, Math.min(100, prefs.getInt("nr_strength_pct", 55)))));
+            ws.put("proscan_dsp_eq_pct_v1", String.valueOf(Math.max(0, Math.min(100, prefs.getInt("dsp_eq_pct", 75)))));
+            ws.put("proscan_dsp_nr_banks_v1", prefs.getString("dsp_nr_banks_csv", DEFAULT_DSP_NR_BANKS_CSV));
             ws.put("proscan_deck_idx", String.valueOf(arcDeckPref));
             ws.put("proscan_archive_deck_idx", String.valueOf(arcDeckPref));
             ws.put("proscan_radio_deck_idx", String.valueOf(radDeckPref));
@@ -2916,6 +2944,22 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (root.has("bt_action_prev")) ed.putString("bt_action_prev", root.optString("bt_action_prev", "prev_station"));
             if (root.has("tts_voice_name")) ed.putString("tts_voice_name", root.optString("tts_voice_name", ""));
             if (root.has("tts_speech_rate")) ed.putFloat("tts_speech_rate", (float) root.optDouble("tts_speech_rate", 1.0));
+            if (root.has("tts_volume_pct")) ed.putInt("tts_volume_pct", Math.max(10, Math.min(100, root.optInt("tts_volume_pct", 55))));
+            if (root.has("nr_strength_pct")) {
+                ed.putInt("nr_strength_pct", Math.max(0, Math.min(100, root.optInt("nr_strength_pct", 55))));
+            } else if (webStorage != null && webStorage.has("proscan_nr_strength_pct_v1")) {
+                try { ed.putInt("nr_strength_pct", Math.max(0, Math.min(100, Integer.parseInt(webStorage.optString("proscan_nr_strength_pct_v1", "55"))))); } catch (Exception ignored) {}
+            }
+            if (root.has("dsp_eq_pct")) {
+                ed.putInt("dsp_eq_pct", Math.max(0, Math.min(100, root.optInt("dsp_eq_pct", 75))));
+            } else if (webStorage != null && webStorage.has("proscan_dsp_eq_pct_v1")) {
+                try { ed.putInt("dsp_eq_pct", Math.max(0, Math.min(100, Integer.parseInt(webStorage.optString("proscan_dsp_eq_pct_v1", "75"))))); } catch (Exception ignored) {}
+            }
+            if (root.has("dsp_nr_banks_csv")) {
+                ed.putString("dsp_nr_banks_csv", root.optString("dsp_nr_banks_csv", DEFAULT_DSP_NR_BANKS_CSV));
+            } else if (webStorage != null && webStorage.has("proscan_dsp_nr_banks_v1")) {
+                ed.putString("dsp_nr_banks_csv", webStorage.optString("proscan_dsp_nr_banks_v1", DEFAULT_DSP_NR_BANKS_CSV));
+            }
             if (root.has("last_skin_id")) {
                 String sk = root.optString("last_skin_id", "");
                 if (!sk.isEmpty()) ed.putString("last_skin_id", sk);
@@ -3226,7 +3270,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             try {
                 if (Build.VERSION.SDK_INT >= 21) {
                     Bundle params = new Bundle();
-                    params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.45f);
+                    params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, getSavedTtsVolume(prefs));
                     result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, uttId);
                 } else {
                     result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null);
@@ -3253,7 +3297,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         activeTtsUtteranceId = retryId;
                         if (Build.VERSION.SDK_INT >= 21) {
                             Bundle params = new Bundle();
-                            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.45f);
+                            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, getSavedTtsVolume(prefs));
                             tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, retryId);
                         } else {
                             tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null);
@@ -3288,7 +3332,24 @@ public class MainActivity extends Activity implements SensorEventListener {
         @JavascriptInterface
         public void setScannerDspModePref(final int mode) {
             final int clamped = Math.max(0, Math.min(5, mode));
-            prefs.edit().putInt("scanner_dsp_mode", clamped).putBoolean("scanner_dsp_on", clamped > 0).apply();
+            SharedPreferences.Editor ed = prefs.edit().putInt("scanner_dsp_mode", clamped).putBoolean("scanner_dsp_on", clamped > 0);
+            int nrLvl = clamped >> 1;
+            if (nrLvl == 1 && prefs.getInt("nr_strength_pct", 55) == 0) ed.putInt("nr_strength_pct", 55);
+            else if (nrLvl == 2) ed.putInt("nr_strength_pct", 100);
+            ed.apply();
+            mainHandler.post(() -> saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), false));
+        }
+
+        @JavascriptInterface
+        public void setScannerAudioSlidersPref(final int eqPct, final int nrPct, final String banksCsv) {
+            final int cEq = Math.max(0, Math.min(100, eqPct));
+            final int cNr = Math.max(0, Math.min(100, nrPct));
+            final String safeBanks = (banksCsv != null) ? banksCsv.trim() : DEFAULT_DSP_NR_BANKS_CSV;
+            prefs.edit()
+                    .putInt("dsp_eq_pct", cEq)
+                    .putInt("nr_strength_pct", cNr)
+                    .putString("dsp_nr_banks_csv", safeBanks)
+                    .apply();
             mainHandler.post(() -> saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), false));
         }
 
@@ -3706,6 +3767,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         int dspModePref = prefs.contains("scanner_dsp_mode")
                 ? Math.max(0, Math.min(5, prefs.getInt("scanner_dsp_mode", 1)))
                 : (prefs.contains("scanner_dsp_on") ? (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0) : -1);
+        int eqPctPref = Math.max(0, Math.min(100, prefs.getInt("dsp_eq_pct", 75)));
+        int nrPctPref = Math.max(0, Math.min(100, prefs.getInt("nr_strength_pct", 55)));
+        String dspBanksPref = prefs.getString("dsp_nr_banks_csv", DEFAULT_DSP_NR_BANKS_CSV);
         String safeNativeLastSkin = JSONObject.quote(prefs.getString("last_skin_id", ""));
 
         StringBuilder js = new StringBuilder();
@@ -3886,6 +3950,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        'html[data-scanner-lite=\"true\"] .scanner-nav-6 .btn{font-size:12px!important;font-weight:900!important;letter-spacing:0.5px!important;}' +\n");
         js.append("        '#btn-scanner-dsp.nr-med, #btn-lite-dsp.nr-med{border-color:#38bdf8!important;color:#e0f2fe!important;box-shadow:0 0 8px rgba(56,189,248,0.45)!important;}' +\n");
         js.append("        '#btn-scanner-dsp.nr-max, #btn-lite-dsp.nr-max{border-color:#10b981!important;color:#d1fae5!important;box-shadow:0 0 10px rgba(16,185,129,0.55)!important;}' +\n");
+        js.append("        '#btn-scanner-dsp.dsp-bank-byp, #btn-lite-dsp.dsp-bank-byp{opacity:0.55!important;border-style:dashed!important;}' +\n");
         js.append("        '#btn-lite-dsp{display:none!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] #proscan-login-open, html[data-scanner-lite=\"true\"] #btn-brand-open, html[data-scanner-lite=\"true\"] #btn-scanner-dsp, html[data-scanner-lite=\"true\"] .essential-controls .lo-btn{display:none!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] #btn-lite-dsp{display:flex!important;}' +\n");
@@ -4942,8 +5007,33 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      var initDspModeVal = (nativeDspModePref >= 0) ? nativeDspModePref : ((lsDspModeRaw !== null && lsDspModeRaw !== '') ? (parseInt(lsDspModeRaw, 10) || 0) : (localStorage.getItem('proscan_scanner_dsp_v1') === 'false' ? 0 : 1));\n");
         js.append("      window.__scannerDspMode = Math.max(0, Math.min(5, initDspModeVal));\n");
         js.append("      window.__scannerDspOn = window.__scannerDspMode > 0;\n");
+        js.append("      window.__dspEqPct = ").append(eqPctPref).append(";\n");
+        js.append("      window.__nrStrengthPct = ").append(nrPctPref).append(";\n");
+        js.append("      window.__dspNrBanksCsv = ").append(JSONObject.quote(dspBanksPref)).append(";\n");
+        js.append("      window.__dspChannelBanks = {};\n");
+        js.append("      window.__dspFreqBanks = {};\n");
+        js.append("      window.__dspBankBypassed = false;\n");
+        js.append("      window.__dspActiveBankSlot = '';\n");
+        js.append("      window.__getEffectiveNrPct = function() {\n");
+        js.append("        if (window.__dspBankBypassed) return 0;\n");
+        js.append("        var nrLvl = (window.__scannerDspMode || 0) >> 1;\n");
+        js.append("        if (nrLvl <= 0) return 0;\n");
+        js.append("        var p = Math.max(0, Math.min(100, parseInt(window.__nrStrengthPct, 10) || 0));\n");
+        js.append("        if (nrLvl === 2) return Math.max(p, 85);\n");
+        js.append("        return p > 0 ? p : 55;\n");
+        js.append("      };\n");
+        js.append("      window.__setDspBankLookup = function(chJson, fqJson) {\n");
+        js.append("        try {\n");
+        js.append("          var cObj = (typeof chJson === 'string') ? JSON.parse(chJson || '{}') : (chJson || {});\n");
+        js.append("          var fObj = (typeof fqJson === 'string') ? JSON.parse(fqJson || '{}') : (fqJson || {});\n");
+        js.append("          if (cObj && Object.keys(cObj).length > 0) window.__dspChannelBanks = cObj;\n");
+        js.append("          if (fObj && Object.keys(fObj).length > 0) window.__dspFreqBanks = fObj;\n");
+        js.append("          if (window.__refreshDspBankAutoBypass) window.__refreshDspBankAutoBypass();\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      window.__setDspBankLookup(").append(JSONObject.quote(cachedChannelBanksJson)).append(",").append(JSONObject.quote(cachedFreqBanksJson)).append(");\n");
         js.append("      if (!window.__createSpectralNrNode) {\n");
-        js.append("        window.__createSpectralNrNode = function(ctx, getModeFn) {\n");
+        js.append("        window.__createSpectralNrNode = function(ctx, getPctFn) {\n");
         js.append("          var N = 256, H = 128, BINS = 129;\n");
         js.append("          var rev = new Uint16Array(N);\n");
         js.append("          for (var i = 0; i < N; i++) { var r = 0, x = i; for (var b = 0; b < 8; b++) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }\n");
@@ -4970,23 +5060,24 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          var noiseP = new Float32Array(BINS), prevOutP = new Float32Array(BINS);\n");
         js.append("          var gainArr = new Float32Array(BINS), smGain = new Float32Array(BINS);\n");
         js.append("          for (var gi = 0; gi < BINS; gi++) { noiseP[gi] = 1e-5; smGain[gi] = 1.0; }\n");
-        js.append("          var silentF = 10, learnF = 0, prevMode = 0;\n");
+        js.append("          var silentF = 10, learnF = 0, prevActive = false;\n");
         js.append("          var proc = ctx.createScriptProcessor(512, 1, 1);\n");
         js.append("          proc.onaudioprocess = function(ev) {\n");
         js.append("            var inp = ev.inputBuffer.getChannelData(0), out = ev.outputBuffer.getChannelData(0);\n");
-        js.append("            var nrLvl = getModeFn ? getModeFn() : 0;\n");
-        js.append("            if (nrLvl < 1) {\n");
+        js.append("            var pct = getPctFn ? getPctFn() : 0;\n");
+        js.append("            if (pct <= 0) {\n");
         js.append("              out.set(inp);\n");
         js.append("              if (inp.length >= N) inBuf.set(inp.subarray(inp.length - N));\n");
-        js.append("              silentF = 10; prevMode = nrLvl;\n");
+        js.append("              silentF = 10; prevActive = false;\n");
         js.append("              return;\n");
         js.append("            }\n");
-        js.append("            if (prevMode < 1) { learnF = 5; outOv.fill(0); }\n");
-        js.append("            prevMode = nrLvl;\n");
-        js.append("            var overSub = (nrLvl === 2) ? 3.0 : 1.85;\n");
-        js.append("            var gFloor = (nrLvl === 2) ? 0.04 : 0.12;\n");
-        js.append("            var alpha = (nrLvl === 2) ? 0.95 : 0.93;\n");
-        js.append("            var gateFloor = (nrLvl === 2) ? 0.12 : 0.32;\n");
+        js.append("            if (!prevActive) { learnF = 5; outOv.fill(0); }\n");
+        js.append("            prevActive = true;\n");
+        js.append("            var s = Math.max(0.05, Math.min(1.0, pct / 100.0));\n");
+        js.append("            var overSub = 0.9 + 2.3 * s;\n");
+        js.append("            var gFloor = 0.28 * Math.pow(0.14, s);\n");
+        js.append("            var alpha = 0.90 + 0.055 * s;\n");
+        js.append("            var gateFloor = 0.52 - 0.40 * s;\n");
         js.append("            var sr = ctx.sampleRate || 48000;\n");
         js.append("            var vLo = Math.max(1, Math.floor(300 * N / sr));\n");
         js.append("            var vHi = Math.min(BINS - 2, Math.ceil(3600 * N / sr));\n");
@@ -5049,7 +5140,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("            var ctx = window.audioContext;\n");
         js.append("            var hp = ctx.createBiquadFilter(); hp.type = 'highpass';\n");
         js.append("            var lp = ctx.createBiquadFilter(); lp.type = 'lowpass';\n");
-        js.append("            var nr = window.__createSpectralNrNode(ctx, function(){ return (window.__scannerDspMode || 0) >> 1; });\n");
+        js.append("            var nr = window.__createSpectralNrNode(ctx, function(){ return window.__getEffectiveNrPct ? window.__getEffectiveNrPct() : 0; });\n");
         js.append("            var peak = ctx.createBiquadFilter(); peak.type = 'peaking';\n");
         js.append("            var comp = ctx.createDynamicsCompressor();\n");
         js.append("            comp.knee.value = 8; comp.attack.value = 0.002; comp.release.value = 0.20;\n");
@@ -5063,14 +5154,16 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        if (window.__dspNodes) {\n");
         js.append("          try {\n");
         js.append("            var m = window.__scannerDspMode || 0;\n");
-        js.append("            var eqOn = (m & 1) === 1, nrLvl = m >> 1;\n");
-        js.append("            window.__dspNodes.hp.frequency.value = eqOn ? 340 : 35;\n");
-        js.append("            window.__dspNodes.lp.frequency.value = eqOn ? (nrLvl > 0 ? 3600 : 3900) : 16000;\n");
+        js.append("            var eqOn = !window.__dspBankBypassed && ((m & 1) === 1);\n");
+        js.append("            var eqPct = eqOn ? Math.max(0, Math.min(100, parseInt(window.__dspEqPct, 10) || 0)) : 0;\n");
+        js.append("            var e = eqPct / 100.0;\n");
+        js.append("            window.__dspNodes.hp.frequency.value = e > 0 ? (40 + 300 * e) : 35;\n");
+        js.append("            window.__dspNodes.lp.frequency.value = e > 0 ? (16000 - 12500 * Math.sqrt(e)) : 16000;\n");
         js.append("            window.__dspNodes.peak.frequency.value = 2150;\n");
         js.append("            window.__dspNodes.peak.Q.value = 1.1;\n");
-        js.append("            window.__dspNodes.peak.gain.value = eqOn ? (nrLvl > 0 ? 7.0 : 8.5) : 0;\n");
-        js.append("            window.__dspNodes.comp.threshold.value = eqOn ? (nrLvl > 0 ? -22 : -24) : 0;\n");
-        js.append("            window.__dspNodes.comp.ratio.value = eqOn ? (nrLvl > 0 ? 4.5 : 6.0) : 1;\n");
+        js.append("            window.__dspNodes.peak.gain.value = 10.0 * e;\n");
+        js.append("            window.__dspNodes.comp.threshold.value = -26.0 * e;\n");
+        js.append("            window.__dspNodes.comp.ratio.value = 1.0 + 5.5 * e;\n");
         js.append("          } catch(e) {}\n");
         js.append("        }\n");
         js.append("      };\n");
@@ -5088,31 +5181,106 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          else essBox.appendChild(liteDspBtn);\n");
         js.append("        }\n");
         js.append("      }\n");
-        js.append("      var dspLabels = ['DSP: OFF', 'DSP: EQ', 'NR: MED', 'EQ+NR: M', 'NR: MAX', 'EQ+NR: X'];\n");
-        js.append("      var dspHudLabels = ['EQ: OFF | NR: OFF', 'EQ: ON | NR: OFF', 'EQ: OFF | NR: MED', 'EQ: ON | NR: MED', 'EQ: OFF | NR: MAX', 'EQ: ON | NR: MAX'];\n");
         js.append("      function syncDspBtnUi(mode) {\n");
+        js.append("        var eqOn = ((mode & 1) === 1) && ((parseInt(window.__dspEqPct, 10) || 0) > 0);\n");
         js.append("        var nrLvl = mode >> 1;\n");
+        js.append("        var nrPct = (nrLvl > 0) ? Math.max(0, Math.min(100, parseInt(window.__nrStrengthPct, 10) || 0)) : 0;\n");
+        js.append("        if (nrLvl === 2 && nrPct < 85) nrPct = 100;\n");
+        js.append("        var lbl = 'DSP: OFF';\n");
+        js.append("        if (eqOn && nrPct > 0) lbl = 'EQ+NR ' + nrPct;\n");
+        js.append("        else if (nrPct > 0) lbl = (nrPct >= 95 ? 'NR: MAX' : (nrPct === 55 ? 'NR: MED' : ('NR: ' + nrPct + '%')));\n");
+        js.append("        else if (eqOn) lbl = 'DSP: EQ';\n");
+        js.append("        var byp = Boolean(window.__dspBankBypassed) && (eqOn || nrPct > 0);\n");
         js.append("        [dspBtn, liteDspBtn].forEach(function(b) {\n");
         js.append("          if (!b) return;\n");
-        js.append("          b.classList.toggle('active', mode > 0);\n");
-        js.append("          b.classList.toggle('nr-med', nrLvl === 1);\n");
-        js.append("          b.classList.toggle('nr-max', nrLvl === 2);\n");
-        js.append("          b.innerText = dspLabels[mode] || 'DSP: OFF';\n");
+        js.append("          b.classList.toggle('active', eqOn || nrPct > 0);\n");
+        js.append("          b.classList.toggle('nr-med', nrPct > 0 && nrPct < 75);\n");
+        js.append("          b.classList.toggle('nr-max', nrPct >= 75);\n");
+        js.append("          b.classList.toggle('dsp-bank-byp', byp);\n");
+        js.append("          b.innerText = byp ? (lbl + '*') : lbl;\n");
         js.append("        });\n");
         js.append("      }\n");
-        js.append("      window.__applyScannerDspState = function(modeOrBool, showHudMsg) {\n");
-        js.append("        var m = (typeof modeOrBool === 'boolean') ? (modeOrBool ? 1 : 0) : (parseInt(modeOrBool, 10) || 0);\n");
-        js.append("        m = Math.max(0, Math.min(5, m));\n");
+        js.append("      window.__refreshDspBankAutoBypass = function() {\n");
+        js.append("        try {\n");
+        js.append("          var mEl = document.getElementById('metadata_span');\n");
+        js.append("          var sEl = document.getElementById('span8');\n");
+        js.append("          var raw = ((mEl && mEl.textContent) ? mEl.textContent : '') || ((sEl && sEl.textContent) ? sEl.textContent : '');\n");
+        js.append("          raw = String(raw || '').trim();\n");
+        js.append("          var slot = '';\n");
+        js.append("          if (raw && raw.toLowerCase() !== 'scanning') {\n");
+        js.append("            var k = raw.toLowerCase();\n");
+        js.append("            if (window.__dspChannelBanks && window.__dspChannelBanks[k]) slot = window.__dspChannelBanks[k];\n");
+        js.append("            if (!slot) {\n");
+        js.append("              var fm = raw.match(/\\b(\\d{2,3}\\.\\d{3,4})\\b/);\n");
+        js.append("              if (fm) {\n");
+        js.append("                var fKey = parseFloat(fm[1]).toFixed(4);\n");
+        js.append("                if (window.__dspFreqBanks && window.__dspFreqBanks[fKey]) slot = window.__dspFreqBanks[fKey];\n");
+        js.append("              }\n");
+        js.append("            }\n");
+        js.append("          }\n");
+        js.append("          window.__dspActiveBankSlot = slot;\n");
+        js.append("          var allowed = String(window.__dspNrBanksCsv || '').split(',').map(function(x){ return x.trim(); }).filter(Boolean);\n");
+        js.append("          var nextByp = Boolean(slot && allowed.indexOf(slot) === -1);\n");
+        js.append("          if (nextByp !== Boolean(window.__dspBankBypassed)) {\n");
+        js.append("            window.__dspBankBypassed = nextByp;\n");
+        js.append("            window.__applyScannerDspRouting();\n");
+        js.append("            syncDspBtnUi(window.__scannerDspMode || 0);\n");
+        js.append("          }\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
+        js.append("      if (!window.__dspBankWatcherInit) {\n");
+        js.append("        window.__dspBankWatcherInit = true;\n");
+        js.append("        setInterval(function(){ if (window.__refreshDspBankAutoBypass) window.__refreshDspBankAutoBypass(); }, 350);\n");
+        js.append("        ['metadata_span', 'span8'].forEach(function(id){\n");
+        js.append("          var el = document.getElementById(id);\n");
+        js.append("          if (el) { try { new MutationObserver(function(){ window.__refreshDspBankAutoBypass(); }).observe(el, { childList:true, characterData:true, subtree:true }); } catch(e) {} }\n");
+        js.append("        });\n");
+        js.append("      }\n");
+        js.append("      window.__applyScannerAudioSliders = function(eqPct, nrPct, banksCsv, showHud) {\n");
+        js.append("        var eP = Math.max(0, Math.min(100, parseInt(eqPct, 10) || 0));\n");
+        js.append("        var nP = Math.max(0, Math.min(100, parseInt(nrPct, 10) || 0));\n");
+        js.append("        window.__dspEqPct = eP;\n");
+        js.append("        window.__nrStrengthPct = nP;\n");
+        js.append("        if (typeof banksCsv === 'string') window.__dspNrBanksCsv = banksCsv;\n");
+        js.append("        var nrLvl = (nP <= 0) ? 0 : (nP >= 75 ? 2 : 1);\n");
+        js.append("        var m = (nrLvl << 1) | (eP > 0 ? 1 : 0);\n");
         js.append("        window.__scannerDspMode = m;\n");
         js.append("        window.__scannerDspOn = m > 0;\n");
         js.append("        localStorage.setItem('proscan_scanner_dsp_mode_v1', String(m));\n");
         js.append("        localStorage.setItem('proscan_scanner_dsp_v1', String(m > 0));\n");
+        js.append("        localStorage.setItem('proscan_dsp_eq_pct_v1', String(eP));\n");
+        js.append("        localStorage.setItem('proscan_nr_strength_pct_v1', String(nP));\n");
+        js.append("        localStorage.setItem('proscan_dsp_nr_banks_v1', String(window.__dspNrBanksCsv || ''));\n");
+        js.append("        if (window.__refreshDspBankAutoBypass) window.__refreshDspBankAutoBypass();\n");
+        js.append("        syncDspBtnUi(m);\n");
+        js.append("        window.__applyScannerDspRouting();\n");
+        js.append("        if (showHud && typeof showDisplayHud === 'function') {\n");
+        js.append("          showDisplayHud('EQ: ' + eP + '% | NR: ' + nP + '%', 1400);\n");
+        js.append("        }\n");
+        js.append("      };\n");
+        js.append("      window.__applyScannerDspState = function(modeOrBool, showHudMsg) {\n");
+        js.append("        var m = (typeof modeOrBool === 'boolean') ? (modeOrBool ? 1 : 0) : (parseInt(modeOrBool, 10) || 0);\n");
+        js.append("        m = Math.max(0, Math.min(5, m));\n");
+        js.append("        if ((m & 1) === 1 && (parseInt(window.__dspEqPct, 10) || 0) === 0) window.__dspEqPct = 75;\n");
+        js.append("        var nrLvl = m >> 1;\n");
+        js.append("        if (nrLvl === 0) window.__nrStrengthPct = 0;\n");
+        js.append("        else if (nrLvl === 1 && ((parseInt(window.__nrStrengthPct, 10) || 0) === 0 || (parseInt(window.__nrStrengthPct, 10) || 0) >= 85)) window.__nrStrengthPct = 55;\n");
+        js.append("        else if (nrLvl === 2) window.__nrStrengthPct = 100;\n");
+        js.append("        window.__scannerDspMode = m;\n");
+        js.append("        window.__scannerDspOn = m > 0;\n");
+        js.append("        localStorage.setItem('proscan_scanner_dsp_mode_v1', String(m));\n");
+        js.append("        localStorage.setItem('proscan_scanner_dsp_v1', String(m > 0));\n");
+        js.append("        localStorage.setItem('proscan_dsp_eq_pct_v1', String(window.__dspEqPct));\n");
+        js.append("        localStorage.setItem('proscan_nr_strength_pct_v1', String(window.__nrStrengthPct));\n");
         js.append("        if (window.AndroidApp && window.AndroidApp.setScannerDspModePref) window.AndroidApp.setScannerDspModePref(m);\n");
         js.append("        else if (window.AndroidApp && window.AndroidApp.setScannerDspPref) window.AndroidApp.setScannerDspPref(m > 0);\n");
+        js.append("        if (window.AndroidApp && window.AndroidApp.setScannerAudioSlidersPref) window.AndroidApp.setScannerAudioSlidersPref(window.__dspEqPct, window.__nrStrengthPct, window.__dspNrBanksCsv);\n");
         js.append("        syncDspBtnUi(m);\n");
         js.append("        window.__applyScannerDspRouting();\n");
         js.append("        if (showHudMsg && typeof showDisplayHud === 'function') {\n");
-        js.append("          showDisplayHud(dspHudLabels[m] || 'EQ: OFF | NR: OFF', 1500);\n");
+        js.append("          var eTxt = ((m & 1) === 1) ? (window.__dspEqPct + '%') : 'OFF';\n");
+        js.append("          var nTxt = (nrLvl > 0) ? (window.__nrStrengthPct + '%') : 'OFF';\n");
+        js.append("          showDisplayHud('EQ: ' + eTxt + ' | NR: ' + nTxt, 1500);\n");
         js.append("        }\n");
         js.append("        if (window.__scheduleSaveLastLook) window.__scheduleSaveLastLook();\n");
         js.append("      };\n");
@@ -6503,7 +6671,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         return cu;
     }
 
-    private void previewTtsVoiceNow(final Voice voiceObj, final float rate) {
+    private void previewTtsVoiceNow(final Voice voiceObj, final float rate, final int volPct) {
         if (tts == null || !ttsReady) return;
         try {
             tts.setSpeechRate(rate);
@@ -6512,10 +6680,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             } else {
                 tts.setLanguage(Locale.UK);
             }
+            float vol = Math.max(0.10f, Math.min(1.0f, volPct / 100.0f));
             String sample = "Cardiff Airport, 119.1500, signal clear.";
             if (Build.VERSION.SDK_INT >= 21) {
                 Bundle params = new Bundle();
-                params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.75f);
+                params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, vol);
                 tts.speak(sample, TextToSpeech.QUEUE_FLUSH, params, "proscan_voice_preview_" + System.currentTimeMillis());
             } else {
                 tts.speak(sample, TextToSpeech.QUEUE_FLUSH, null);
@@ -6523,12 +6692,24 @@ public class MainActivity extends Activity implements SensorEventListener {
         } catch (Exception ignored) {}
     }
 
+    private void syncAudioSlidersToWebView(final int eqPct, final int nrPct, final String banksCsv, final boolean showHud) {
+        final WebView wv = (webView != null) ? webView : sMainWebViewRef;
+        if (wv == null) return;
+        final String qBanks = JSONObject.quote(banksCsv != null ? banksCsv : DEFAULT_DSP_NR_BANKS_CSV);
+        mainHandler.post(() -> {
+            try {
+                wv.evaluateJavascript(
+                        "try{if(window.__applyScannerAudioSliders)window.__applyScannerAudioSliders("
+                                + eqPct + "," + nrPct + "," + qBanks + "," + showHud + ");}catch(e){}",
+                        null
+                );
+            } catch (Exception ignored) {}
+        });
+    }
+
     private void showTtsVoicePickerDialogOn(final Activity host) {
-        if (tts == null || !ttsReady) {
-            initTTS();
-            Toast.makeText(host, "Starting speech engine — try again in a second", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        final boolean ttsAvail = (tts != null && ttsReady);
+        if (!ttsAvail) initTTS();
         final String skinBase = resolveActiveSkinBaseId();
         final int[] pal = getActiveSkinPalette(skinBase);
         final float d = host.getResources().getDisplayMetrics().density;
@@ -6536,7 +6717,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         final java.util.List<Voice> enVoices = new java.util.ArrayList<>();
         try {
-            if (Build.VERSION.SDK_INT >= 21 && tts.getVoices() != null) {
+            if (ttsAvail && Build.VERSION.SDK_INT >= 21 && tts.getVoices() != null) {
                 for (Voice v : tts.getVoices()) {
                     if (v == null || v.getLocale() == null) continue;
                     if (!"en".equalsIgnoreCase(v.getLocale().getLanguage())) continue;
@@ -6560,8 +6741,24 @@ public class MainActivity extends Activity implements SensorEventListener {
             return a.getName().compareToIgnoreCase(b.getName());
         });
 
-        LinearLayout card = createThemedCardShell(host, "TTS VOICE PICKER", enVoices.size() + " VOICES", pal);
+        LinearLayout card = createThemedCardShell(host, "AUDIO, NR & VOICE", "LIVE DSP", pal);
         final Dialog dialog = createThemedModalDialog(host, card, true);
+
+        final int initDspMode = prefs != null ? prefs.getInt("scanner_dsp_mode", prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0) : 1;
+        final int origEqPct = ((initDspMode & 1) == 1) ? Math.max(0, Math.min(100, prefs != null ? prefs.getInt("dsp_eq_pct", 75) : 75)) : 0;
+        final int origNrLvl = initDspMode >> 1;
+        final int origNrPct = (origNrLvl > 0) ? Math.max(0, Math.min(100, prefs != null ? prefs.getInt("nr_strength_pct", origNrLvl == 2 ? 100 : 55) : 55)) : 0;
+        final String origBanksCsv = prefs != null ? prefs.getString("dsp_nr_banks_csv", DEFAULT_DSP_NR_BANKS_CSV) : DEFAULT_DSP_NR_BANKS_CSV;
+        final int origTtsVol = Math.max(10, Math.min(100, prefs != null ? prefs.getInt("tts_volume_pct", 55) : 55));
+
+        final int[] curEqPct = new int[]{origEqPct};
+        final int[] curNrPct = new int[]{origNrPct};
+        final int[] curTtsVol = new int[]{origTtsVol};
+        final java.util.Set<String> enabledBanks = new java.util.LinkedHashSet<>();
+        for (String tok : origBanksCsv.split(",")) {
+            String t = tok.trim();
+            if (!t.isEmpty()) enabledBanks.add(t);
+        }
 
         final String[] selectedVoiceName = new String[]{prefs != null ? prefs.getString("tts_voice_name", "").trim() : ""};
         final Voice[] selectedVoiceObj = new Voice[]{null};
@@ -6574,14 +6771,165 @@ public class MainActivity extends Activity implements SensorEventListener {
         final float[] selectedRate = new float[]{prefs != null ? prefs.getFloat("tts_speech_rate", 1.05f) : 1.05f};
         final boolean[] savedChoice = new boolean[]{false};
 
+        final java.util.concurrent.Callable<String> buildBanksCsv = () -> {
+            StringBuilder sb = new StringBuilder();
+            for (String bk : FAST_BANK_ORDER) {
+                if (enabledBanks.contains(bk)) {
+                    if (sb.length() > 0) sb.append(",");
+                    sb.append(bk);
+                }
+            }
+            return sb.toString();
+        };
+
+        ScrollView mainScroll = new ScrollView(host);
+        LinearLayout body = new LinearLayout(host);
+        body.setOrientation(LinearLayout.VERTICAL);
+        mainScroll.addView(body);
+
+        // --- 1. DSP EQ BOOST SLIDER ---
+        final TextView eqLbl = new TextView(host);
+        eqLbl.setText("DSP VOICE EQ BOOST: " + (curEqPct[0] > 0 ? (curEqPct[0] + "%") : "OFF"));
+        eqLbl.setTextColor(pal[8]);
+        eqLbl.setTextSize(10.5f);
+        eqLbl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        body.addView(eqLbl);
+
+        SeekBar eqSeek = new SeekBar(host);
+        eqSeek.setMax(100);
+        eqSeek.setProgress(curEqPct[0]);
+        eqSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                curEqPct[0] = progress;
+                eqLbl.setText("DSP VOICE EQ BOOST: " + (progress > 0 ? (progress + "%") : "OFF"));
+                if (fromUser) {
+                    try { syncAudioSlidersToWebView(curEqPct[0], curNrPct[0], buildBanksCsv.call(), false); } catch (Exception ignored) {}
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        LinearLayout.LayoutParams skLp1 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        skLp1.bottomMargin = (int) (7 * d);
+        body.addView(eqSeek, skLp1);
+
+        // --- 2. SPECTRAL NR STRENGTH SLIDER ---
+        final TextView nrLbl = new TextView(host);
+        nrLbl.setText("NOISE REDUCTION (NR): " + (curNrPct[0] > 0 ? (curNrPct[0] + "%") : "OFF"));
+        nrLbl.setTextColor(pal[8]);
+        nrLbl.setTextSize(10.5f);
+        nrLbl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        body.addView(nrLbl);
+
+        SeekBar nrSeek = new SeekBar(host);
+        nrSeek.setMax(100);
+        nrSeek.setProgress(curNrPct[0]);
+        nrSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                curNrPct[0] = progress;
+                nrLbl.setText("NOISE REDUCTION (NR): " + (progress > 0 ? (progress + "%") : "OFF"));
+                if (fromUser) {
+                    try { syncAudioSlidersToWebView(curEqPct[0], curNrPct[0], buildBanksCsv.call(), false); } catch (Exception ignored) {}
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        LinearLayout.LayoutParams skLp2 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        skLp2.bottomMargin = (int) (8 * d);
+        body.addView(nrSeek, skLp2);
+
+        // --- 3. APPLY DSP / NR TO BANKS (1-0) ---
+        TextView bkLbl = new TextView(host);
+        bkLbl.setText("APPLY DSP & NR ONLY TO THESE BANKS (unticked = auto-bypass):");
+        bkLbl.setTextColor(pal[7]);
+        bkLbl.setTextSize(9.5f);
+        LinearLayout.LayoutParams bkLblLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bkLblLp.bottomMargin = (int) (4 * d);
+        body.addView(bkLbl, bkLblLp);
+
+        final Map<String, String> shortBankLbls = resolveBankShortLabels();
+        final TextView[] bankChips = new TextView[FAST_BANK_ORDER.length];
+        final Runnable updateBankChips = () -> {
+            for (int i = 0; i < FAST_BANK_ORDER.length; i++) {
+                boolean active = enabledBanks.contains(FAST_BANK_ORDER[i]);
+                GradientDrawable bg = new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        active ? new int[]{pal[10], pal[3]} : new int[]{pal[3], pal[4]}
+                );
+                bg.setCornerRadius(6 * d);
+                bg.setStroke((int) Math.max(1, (active ? 1.6f : 1.0f) * d), active ? pal[8] : pal[5]);
+                bankChips[i].setBackground(bg);
+                bankChips[i].setTextColor(active ? pal[8] : pal[7]);
+            }
+        };
+        for (int rowIdx = 0; rowIdx < 2; rowIdx++) {
+            LinearLayout bRow = new LinearLayout(host);
+            bRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int colIdx = 0; colIdx < 5; colIdx++) {
+                final int idx = rowIdx * 5 + colIdx;
+                final String bk = FAST_BANK_ORDER[idx];
+                String sLbl = shortBankLbls.containsKey(bk) ? shortBankLbls.get(bk) : "";
+                TextView chip = new TextView(host);
+                chip.setGravity(Gravity.CENTER);
+                chip.setText(bk + "\n" + sLbl);
+                chip.setTextSize(9.0f);
+                chip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                chip.setPadding((int) (2 * d), (int) (5 * d), (int) (2 * d), (int) (5 * d));
+                chip.setClickable(true);
+                chip.setFocusable(true);
+                chip.setOnClickListener(v -> {
+                    if (enabledBanks.contains(bk)) enabledBanks.remove(bk);
+                    else enabledBanks.add(bk);
+                    updateBankChips.run();
+                    try { syncAudioSlidersToWebView(curEqPct[0], curNrPct[0], buildBanksCsv.call(), false); } catch (Exception ignored) {}
+                });
+                bankChips[idx] = chip;
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (colIdx > 0) clp.leftMargin = gap / 2;
+                if (colIdx < 4) clp.rightMargin = gap / 2;
+                bRow.addView(chip, clp);
+            }
+            LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            brLp.bottomMargin = (rowIdx == 0) ? (gap / 2) : (int) (10 * d);
+            body.addView(bRow, brLp);
+        }
+        updateBankChips.run();
+
+        // --- 4. TTS VOLUME SLIDER ---
+        final TextView volLbl = new TextView(host);
+        volLbl.setText("TTS VOICE VOLUME: " + curTtsVol[0] + "%");
+        volLbl.setTextColor(pal[8]);
+        volLbl.setTextSize(10.5f);
+        volLbl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        body.addView(volLbl);
+
+        SeekBar volSeek = new SeekBar(host);
+        volSeek.setMax(90);
+        volSeek.setProgress(Math.max(0, curTtsVol[0] - 10));
+        volSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                curTtsVol[0] = 10 + progress;
+                volLbl.setText("TTS VOICE VOLUME: " + curTtsVol[0] + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                previewTtsVoiceNow(selectedVoiceObj[0], selectedRate[0], curTtsVol[0]);
+            }
+        });
+        LinearLayout.LayoutParams skLp3 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        skLp3.bottomMargin = (int) (8 * d);
+        body.addView(volSeek, skLp3);
+
+        // --- 5. TTS SPEED & VOICE PICKER ---
         TextView speedLbl = new TextView(host);
-        speedLbl.setText("SPEED (tap any voice below to preview):");
+        speedLbl.setText("TTS SPEED & VOICE (" + enVoices.size() + " voices — tap to preview):");
         speedLbl.setTextColor(pal[7]);
-        speedLbl.setTextSize(10.5f);
+        speedLbl.setTextSize(10f);
         LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         slLp.bottomMargin = (int) (5 * d);
-        card.addView(speedLbl, slLp);
+        body.addView(speedLbl, slLp);
 
         final float[] rates = new float[]{0.85f, 1.0f, 1.05f, 1.2f, 1.35f};
         final TextView[] rateChips = new TextView[rates.length];
@@ -6607,13 +6955,13 @@ public class MainActivity extends Activity implements SensorEventListener {
             rc.setText(String.format(Locale.US, "%.2fx", rVal).replace("0x", "x"));
             rc.setTextSize(10.5f);
             rc.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            rc.setPadding((int) (4 * d), (int) (7 * d), (int) (4 * d), (int) (7 * d));
+            rc.setPadding((int) (4 * d), (int) (6 * d), (int) (4 * d), (int) (6 * d));
             rc.setClickable(true);
             rc.setFocusable(true);
             rc.setOnClickListener(v -> {
                 selectedRate[0] = rVal;
                 updateSpeedChips.run();
-                previewTtsVoiceNow(selectedVoiceObj[0], selectedRate[0]);
+                previewTtsVoiceNow(selectedVoiceObj[0], selectedRate[0], curTtsVol[0]);
             });
             rateChips[i] = rc;
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -6624,13 +6972,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         updateSpeedChips.run();
         LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        srLp.bottomMargin = (int) (9 * d);
-        card.addView(speedRow, srLp);
+        srLp.bottomMargin = (int) (8 * d);
+        body.addView(speedRow, srLp);
 
-        ScrollView scroll = new ScrollView(host);
         LinearLayout listBox = new LinearLayout(host);
         listBox.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(listBox);
 
         final java.util.List<LinearLayout> rowViews = new java.util.ArrayList<>();
         final java.util.List<TextView> titleViews = new java.util.ArrayList<>();
@@ -6654,24 +7000,24 @@ public class MainActivity extends Activity implements SensorEventListener {
         {
             LinearLayout defRow = new LinearLayout(host);
             defRow.setOrientation(LinearLayout.VERTICAL);
-            defRow.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+            defRow.setPadding((int) (10 * d), (int) (7 * d), (int) (10 * d), (int) (7 * d));
             defRow.setClickable(true);
             defRow.setFocusable(true);
             TextView tvT = new TextView(host);
             tvT.setText("SYSTEM DEFAULT (UK)");
-            tvT.setTextSize(11.5f);
+            tvT.setTextSize(11f);
             tvT.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             defRow.addView(tvT);
             TextView tvS = new TextView(host);
             tvS.setText("Uses Pixel Accessibility default UK voice");
             tvS.setTextColor(pal[7]);
-            tvS.setTextSize(10f);
+            tvS.setTextSize(9.5f);
             defRow.addView(tvS);
             defRow.setOnClickListener(v -> {
                 selectedVoiceName[0] = "";
                 selectedVoiceObj[0] = null;
                 updateRowSelection.run();
-                previewTtsVoiceNow(null, selectedRate[0]);
+                previewTtsVoiceNow(null, selectedRate[0], curTtsVol[0]);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -6701,24 +7047,24 @@ public class MainActivity extends Activity implements SensorEventListener {
 
             LinearLayout vRow = new LinearLayout(host);
             vRow.setOrientation(LinearLayout.VERTICAL);
-            vRow.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+            vRow.setPadding((int) (10 * d), (int) (7 * d), (int) (10 * d), (int) (7 * d));
             vRow.setClickable(true);
             vRow.setFocusable(true);
             TextView tvT = new TextView(host);
             tvT.setText(title);
-            tvT.setTextSize(11.5f);
+            tvT.setTextSize(11f);
             tvT.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             vRow.addView(tvT);
             TextView tvS = new TextView(host);
             tvS.setText(sub);
             tvS.setTextColor(pal[7]);
-            tvS.setTextSize(10f);
+            tvS.setTextSize(9.5f);
             vRow.addView(tvS);
             vRow.setOnClickListener(v -> {
                 selectedVoiceName[0] = vName;
                 selectedVoiceObj[0] = voice;
                 updateRowSelection.run();
-                previewTtsVoiceNow(voice, selectedRate[0]);
+                previewTtsVoiceNow(voice, selectedRate[0], curTtsVol[0]);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -6729,29 +7075,41 @@ public class MainActivity extends Activity implements SensorEventListener {
             rowVoiceNames.add(vName);
         }
         updateRowSelection.run();
+        body.addView(listBox);
 
-        int maxScrollH = (int) (host.getResources().getDisplayMetrics().heightPixels * 0.44f);
+        int maxScrollH = (int) (host.getResources().getDisplayMetrics().heightPixels * 0.56f);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, maxScrollH);
-        card.addView(scroll, scrollLp);
+        card.addView(mainScroll, scrollLp);
 
         LinearLayout footer = new LinearLayout(host);
         footer.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button saveBtn = createThemedActionButton(host, "SAVE VOICE", pal[3], pal[4], pal[8], pal[8], pal[10]);
+        Button saveBtn = createThemedActionButton(host, "SAVE AUDIO", pal[3], pal[4], pal[8], pal[8], pal[10]);
         saveBtn.setOnClickListener(v -> {
             savedChoice[0] = true;
+            String banksCsv = DEFAULT_DSP_NR_BANKS_CSV;
+            try { banksCsv = buildBanksCsv.call(); } catch (Exception ignored) {}
+            int nrLvl = (curNrPct[0] <= 0) ? 0 : (curNrPct[0] >= 75 ? 2 : 1);
+            int mode = (nrLvl << 1) | (curEqPct[0] > 0 ? 1 : 0);
             if (prefs != null) {
                 prefs.edit()
                         .putString("tts_voice_name", selectedVoiceName[0])
                         .putFloat("tts_speech_rate", selectedRate[0])
+                        .putInt("tts_volume_pct", curTtsVol[0])
+                        .putInt("dsp_eq_pct", curEqPct[0])
+                        .putInt("nr_strength_pct", curNrPct[0])
+                        .putString("dsp_nr_banks_csv", banksCsv)
+                        .putInt("scanner_dsp_mode", mode)
+                        .putBoolean("scanner_dsp_on", mode > 0)
                         .apply();
                 saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), false);
             }
+            syncAudioSlidersToWebView(curEqPct[0], curNrPct[0], banksCsv, true);
             applySavedTtsVoiceToEngine(tts, prefs);
             PlayerActivity.refreshTtsVoiceFromPrefsStatic();
             dialog.dismiss();
-            Toast.makeText(host, "TTS Voice saved", Toast.LENGTH_SHORT).show();
+            Toast.makeText(host, "Audio, NR & Voice saved", Toast.LENGTH_SHORT).show();
         });
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f);
         sLp.rightMargin = gap / 2;
@@ -6771,6 +7129,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         dialog.setOnDismissListener(dObj -> {
             if (!savedChoice[0]) {
                 applySavedTtsVoiceToEngine(tts, prefs);
+                syncAudioSlidersToWebView(origEqPct, origNrPct, origBanksCsv, false);
             }
         });
 
@@ -6873,7 +7232,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         fastLp.rightMargin = gap / 2;
         footerRow.addView(fastBtn, fastLp);
 
-        Button voiceBtn = createThemedActionButton(host, "VOICE", pal[3], pal[4], pal[5], pal[8], pal[10]);
+        Button voiceBtn = createThemedActionButton(host, "AUDIO", pal[3], pal[4], pal[5], pal[8], pal[10]);
         voiceBtn.setOnClickListener(v -> {
             dialog.dismiss();
             showTtsVoicePickerDialogOn(host);

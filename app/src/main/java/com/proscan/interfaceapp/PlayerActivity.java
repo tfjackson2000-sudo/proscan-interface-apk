@@ -4043,7 +4043,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                     MainActivity.PriorityRadioEngine.onTtsSpeechStateChanged(prefs, true);
                     if (Build.VERSION.SDK_INT >= 21) {
                         Bundle params = new Bundle();
-                        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.45f);
+                        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, MainActivity.getSavedTtsVolume(prefs));
                         tts.speak(clean, TextToSpeech.QUEUE_FLUSH, params, "player_tts_" + now);
                     } else {
                         tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null);
