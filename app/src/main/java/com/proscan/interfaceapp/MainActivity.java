@@ -3560,6 +3560,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
+        public void openAudioSlidersMenu() {
+            mainHandler.post(() -> showTtsVoicePickerDialogOn(MainActivity.this));
+        }
+
+        @JavascriptInterface
         public void exitApp() { mainHandler.post(() -> closeAndExitApp()); }
     }
 
@@ -5263,9 +5268,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        m = Math.max(0, Math.min(5, m));\n");
         js.append("        if ((m & 1) === 1 && (parseInt(window.__dspEqPct, 10) || 0) === 0) window.__dspEqPct = 75;\n");
         js.append("        var nrLvl = m >> 1;\n");
-        js.append("        if (nrLvl === 0) window.__nrStrengthPct = 0;\n");
-        js.append("        else if (nrLvl === 1 && ((parseInt(window.__nrStrengthPct, 10) || 0) === 0 || (parseInt(window.__nrStrengthPct, 10) || 0) >= 85)) window.__nrStrengthPct = 55;\n");
-        js.append("        else if (nrLvl === 2) window.__nrStrengthPct = 100;\n");
+        js.append("        if (nrLvl > 0 && (parseInt(window.__nrStrengthPct, 10) || 0) === 0) window.__nrStrengthPct = (nrLvl === 2 ? 100 : 55);\n");
         js.append("        window.__scannerDspMode = m;\n");
         js.append("        window.__scannerDspOn = m > 0;\n");
         js.append("        localStorage.setItem('proscan_scanner_dsp_mode_v1', String(m));\n");
@@ -5295,16 +5298,23 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          hT = setTimeout(function() {\n");
         js.append("            hT = null; longF = true;\n");
         js.append("            if (navigator.vibrate) navigator.vibrate(35);\n");
-        js.append("            var cur = window.__scannerDspMode || 0;\n");
-        js.append("            var nxtNr = ((cur >> 1) + 1) % 3;\n");
-        js.append("            window.__applyScannerDspState((nxtNr << 1) | (cur & 1), true);\n");
+        js.append("            if (window.AndroidApp && window.AndroidApp.openAudioSlidersMenu) window.AndroidApp.openAudioSlidersMenu();\n");
+        js.append("            else if (window.AndroidApp && window.AndroidApp.openToolsMenu) window.AndroidApp.openToolsMenu();\n");
         js.append("          }, 500);\n");
         js.append("        });\n");
         js.append("        btnEl.addEventListener('pointerup', function() {\n");
         js.append("          var wasTap = hT !== null; clearTimeout(hT); hT = null;\n");
         js.append("          if (wasTap && !longF) {\n");
         js.append("            if (navigator.vibrate) navigator.vibrate(20);\n");
-        js.append("            window.__applyScannerDspState((window.__scannerDspMode || 0) ^ 1, true);\n");
+        js.append("            var cur = window.__scannerDspMode || 0;\n");
+        js.append("            var curEq = (cur & 1) === 1, curNr = (cur >> 1) > 0;\n");
+        js.append("            var nrOnLvl = ((parseInt(window.__nrStrengthPct, 10) || 55) >= 75) ? 2 : 1;\n");
+        js.append("            var nxt = 0;\n");
+        js.append("            if (!curEq && !curNr) nxt = 1;\n");
+        js.append("            else if (curEq && !curNr) nxt = (nrOnLvl << 1);\n");
+        js.append("            else if (!curEq && curNr) nxt = (nrOnLvl << 1) | 1;\n");
+        js.append("            else nxt = 0;\n");
+        js.append("            window.__applyScannerDspState(nxt, true);\n");
         js.append("          }\n");
         js.append("        });\n");
         js.append("        btnEl.addEventListener('pointerleave', function() { clearTimeout(hT); hT = null; });\n");
