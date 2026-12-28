@@ -2691,9 +2691,22 @@ public class MainActivity extends Activity implements SensorEventListener {
             root.put("bt_tap_3", prefs.getString("bt_tap_3", "reconnect_audio"));
             root.put("bt_action_next", prefs.getString("bt_action_next", "next_station"));
             root.put("bt_action_prev", prefs.getString("bt_action_prev", "prev_station"));
+            root.put("tts_voice_name", prefs.getString("tts_voice_name", ""));
+            root.put("tts_speech_rate", (double) prefs.getFloat("tts_speech_rate", 1.0f));
+            root.put("last_skin_id", prefs.getString("last_skin_id", ""));
+            root.put("last_radio_name", prefs.getString("last_radio_name", ""));
+            root.put("last_radio_url", prefs.getString("last_radio_url", ""));
 
             JSONObject ws = (webStorageJson != null && !webStorageJson.trim().isEmpty())
                     ? new JSONObject(webStorageJson) : new JSONObject();
+            String bankProfilesJson = prefs.getString("bank_profiles_json", "");
+            if (!bankProfilesJson.isEmpty()) {
+                root.put("bank_profiles_json", bankProfilesJson);
+                ws.put("proscan_bank_profiles_v1", bankProfilesJson);
+            } else if (ws.has("proscan_bank_profiles_v1")) {
+                String wsBp = ws.optString("proscan_bank_profiles_v1", "");
+                if (!wsBp.isEmpty()) root.put("bank_profiles_json", wsBp);
+            }
             String rad = prefs.getString("radio_stations_json", "");
             if (!rad.isEmpty() && !ws.has("proscan_radio_stations_v3")) {
                 ws.put("proscan_radio_stations_v3", rad);
@@ -2879,6 +2892,22 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (root.has("bt_tap_3")) ed.putString("bt_tap_3", root.optString("bt_tap_3", "reconnect_audio"));
             if (root.has("bt_action_next")) ed.putString("bt_action_next", root.optString("bt_action_next", "next_station"));
             if (root.has("bt_action_prev")) ed.putString("bt_action_prev", root.optString("bt_action_prev", "prev_station"));
+            if (root.has("tts_voice_name")) ed.putString("tts_voice_name", root.optString("tts_voice_name", ""));
+            if (root.has("tts_speech_rate")) ed.putFloat("tts_speech_rate", (float) root.optDouble("tts_speech_rate", 1.0));
+            if (root.has("last_skin_id")) {
+                String sk = root.optString("last_skin_id", "");
+                if (!sk.isEmpty()) ed.putString("last_skin_id", sk);
+            }
+            if (root.has("last_radio_name")) ed.putString("last_radio_name", root.optString("last_radio_name", ""));
+            if (root.has("last_radio_url")) ed.putString("last_radio_url", root.optString("last_radio_url", ""));
+            String restoredBankProfiles = root.optString("bank_profiles_json", "");
+            if (restoredBankProfiles.isEmpty() && webStorage != null) {
+                restoredBankProfiles = webStorage.optString("proscan_bank_profiles_v1", "");
+            }
+            if (!restoredBankProfiles.isEmpty()) {
+                ed.putString("bank_profiles_json", restoredBankProfiles);
+                if (webStorage != null) webStorage.put("proscan_bank_profiles_v1", restoredBankProfiles);
+            }
             String restoredPresets = root.optString("saved_presets_json", "");
             if ((restoredPresets.isEmpty() || "{}".equals(restoredPresets.trim())) && webStorage != null) {
                 restoredPresets = webStorage.optString("proscan_theme_presets_v1", "");
@@ -2907,6 +2936,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
             ed.putBoolean("pending_backup_restore", true);
             ed.apply();
+            applySavedTtsVoiceToEngine(tts, prefs);
+            PlayerActivity.refreshTtsVoiceFromPrefsStatic();
+            if (!restoredBankProfiles.isEmpty()) {
+                syncBankProfilesToWebView(restoredBankProfiles);
+            }
 
             Toast.makeText(this, "All Settings, Presets, Lamp & IPs Restored! Loading...", Toast.LENGTH_SHORT).show();
             String activeLoc = prefs.getString("local_url", "");
@@ -5806,7 +5840,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void saveBankProfilesState(JSONObject state) {
         if (state == null) return;
         String js = state.toString();
-        if (prefs != null) prefs.edit().putString("bank_profiles_json", js).apply();
+        if (prefs != null) {
+            prefs.edit().putString("bank_profiles_json", js).apply();
+            saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), false);
+        }
         syncBankProfilesToWebView(js);
     }
 
@@ -6508,6 +6545,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         .putString("tts_voice_name", selectedVoiceName[0])
                         .putFloat("tts_speech_rate", selectedRate[0])
                         .apply();
+                saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), false);
             }
             applySavedTtsVoiceToEngine(tts, prefs);
             PlayerActivity.refreshTtsVoiceFromPrefsStatic();
