@@ -21,7 +21,9 @@ import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -101,6 +103,27 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             MainActivity.applySavedTtsVoiceToEngine(inst.tts, inst.prefs);
         }
     }
+
+    public static void applyLiveAudioSlidersStatic(final int eqPct, final int nrPct) {
+        final PlayerActivity inst = sActivePlayerInstance;
+        if (inst == null) return;
+        final int cEq = Math.max(0, Math.min(100, eqPct));
+        final int cNr = Math.max(0, Math.min(100, nrPct));
+        final int nrLvl = (cNr <= 0) ? 0 : (cNr >= 75 ? 2 : 1);
+        final int mode = (nrLvl << 1) | (cEq > 0 ? 1 : 0);
+        inst.archiveEqPct = cEq;
+        inst.archiveNrPct = cNr;
+        inst.archiveDspMode = mode;
+        inst.clarityFilterEnabled = mode > 0;
+        inst.mainHandler.post(() -> {
+            if (inst.playerWeb != null) {
+                inst.playerWeb.evaluateJavascript(
+                        "try{if(window.__syncArchiveDspBtn)window.__syncArchiveDspBtn(" + mode + "," + cEq + "," + cNr + ");}catch(e){}",
+                        null
+                );
+            }
+        });
+    }
     private static final String GDRIVE_ROOT_FOLDER_ID = "1gToQyY6YPOk_3muiQSY5WLy7jTSvXbTv";
     private WebView playerWeb;
     private SharedPreferences prefs;
@@ -126,6 +149,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
     private String lastSpokenCaption = "";
     private long lastSpokenCaptionMs = 0L;
     private MediaPlayer nativePlayer = null;
+    private volatile ArchiveDspAudioTrack dspTrackPlayer = null;
     private Equalizer speechEqualizer = null;
     private Visualizer audioVisualizer = null;
     private volatile float liveVisualizerLevel = -1f;
@@ -133,7 +157,10 @@ public class PlayerActivity extends Activity implements SensorEventListener {
     private volatile float visAdaptiveMax = 22f;
     private volatile float liveStreamTapLevel = -1f;
     private volatile long lastStreamTapUpdateMs = 0L;
-    private boolean clarityFilterEnabled = false;
+    private volatile boolean clarityFilterEnabled = false;
+    private volatile int archiveDspMode = 0;
+    private volatile int archiveEqPct = 75;
+    private volatile int archiveNrPct = 55;
     private boolean isFetchingDrive = false;
     private boolean isLiveRadioStream = false;
     private String activeLiveRadioUrl = "";
@@ -439,7 +466,11 @@ public class PlayerActivity extends Activity implements SensorEventListener {
     }
 
     private void forceStopAllPlayerAudioOnDisconnect() {
-        boolean wasPlaying = isLiveRadioStream || MainActivity.PriorityRadioEngine.isRadioPlaying() || (nativePlayer != null && nativePlayer.isPlaying());
+        ArchiveDspAudioTrack curTrack = dspTrackPlayer;
+        boolean wasPlaying = isLiveRadioStream
+                || MainActivity.PriorityRadioEngine.isRadioPlaying()
+                || (curTrack != null && curTrack.isPlaying())
+                || (nativePlayer != null && nativePlayer.isPlaying());
         MainActivity.PriorityRadioEngine.stopStation();
         stopNativePlayer();
         Runnable killWebAudio = () -> {
@@ -556,7 +587,9 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         public void run() {
             try {
                 boolean radioRunning = isLiveRadioStream;
-                boolean archiveRunning = !isLiveRadioStream && nativePlayer != null && nativePlayer.isPlaying();
+                ArchiveDspAudioTrack curTrack = dspTrackPlayer;
+                boolean trackRunning = !isLiveRadioStream && curTrack != null && curTrack.isPlaying();
+                boolean archiveRunning = trackRunning || (!isLiveRadioStream && nativePlayer != null && nativePlayer.isPlaying());
                 if (playerWeb != null && (radioRunning || archiveRunning)) {
                     int sec = 0, tot = 0;
                     float prog = 0.5f, level = 0.04f;
@@ -576,8 +609,8 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                             level = liveVisualizerLevel;
                         }
                     } else {
-                        int posMs = nativePlayer.getCurrentPosition();
-                        int durMs = Math.max(1, nativePlayer.getDuration());
+                        int posMs = trackRunning ? curTrack.getCurrentPositionMs() : (nativePlayer != null ? nativePlayer.getCurrentPosition() : 0);
+                        int durMs = Math.max(1, trackRunning ? curTrack.getDurationMs() : (nativePlayer != null ? nativePlayer.getDuration() : 1));
                         sec = posMs / 1000;
                         tot = Math.max(1, durMs / 1000);
                         prog = Math.min(1f, Math.max(0f, (float) posMs / (float) durMs));
@@ -646,6 +679,11 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         prefs = getSharedPreferences("proscan_prefs", MODE_PRIVATE);
         wakeLockOn = prefs.getBoolean("wake_lock_on", true);
         clarityFilterEnabled = prefs.getBoolean("clarity_filter_on", false);
+        archiveDspMode = prefs.contains("archive_dsp_mode")
+                ? Math.max(0, Math.min(5, prefs.getInt("archive_dsp_mode", 0)))
+                : (clarityFilterEnabled ? 1 : 0);
+        archiveEqPct = Math.max(0, Math.min(100, prefs.getInt("dsp_eq_pct", 75)));
+        archiveNrPct = Math.max(0, Math.min(100, prefs.getInt("nr_strength_pct", 55)));
 
         MainActivity.PriorityRadioEngine.setStationChangeListener((url, name, playing, reason) -> {
             isLiveRadioStream = playing;
@@ -1495,6 +1533,8 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    '.player-nav-row .btn{font-size:11px!important;font-weight:900!important;padding:2px 3px!important;letter-spacing:0.2px!important;}' +\n");
         js.append("    '.btn-row-4{display:grid!important;grid-template-columns:1fr 1fr!important;gap:8px!important;height:44px!important;}' +\n");
         js.append("    '#btn-play, #btn-stop{font-size:14px!important;font-weight:900!important;letter-spacing:0.9px!important;}' +\n");
+        js.append("    '#btn-dsp-filter.nr-med{border-color:#38bdf8!important;color:#e0f2fe!important;box-shadow:0 0 8px rgba(56,189,248,0.45)!important;}' +\n");
+        js.append("    '#btn-dsp-filter.nr-max{border-color:#10b981!important;color:#d1fae5!important;box-shadow:0 0 10px rgba(16,185,129,0.55)!important;}' +\n");
         js.append("    '#btn-prev, #btn-next{display:none!important;}' +\n");
         js.append("    '.filter-row-archive{display:grid!important;grid-template-columns:1fr 82px 64px!important;gap:5px!important;height:34px!important;}' +\n");
         js.append("    '#search-box{width:100%!important;height:100%!important;font-size:11px!important;}' +\n");
@@ -2054,20 +2094,48 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    dspBtn.id = 'btn-dsp-filter';\n");
         js.append("    dspBtn.className = 'btn';\n");
         js.append("    dspBtn.type = 'button';\n");
-        js.append("    function syncDspLabel(active) {\n");
-        js.append("      dspBtn.classList.toggle('active', active);\n");
-        js.append("      dspBtn.innerText = active ? 'DSP: ON' : 'DSP: OFF';\n");
-        js.append("    }\n");
-        js.append("    if (window.PlayerBridge && window.PlayerBridge.getClarityFilterState) {\n");
-        js.append("      syncDspLabel(window.PlayerBridge.getClarityFilterState());\n");
+        js.append("    window.__syncArchiveDspBtn = function(mode, eqPct, nrPct) {\n");
+        js.append("      var m = Math.max(0, Math.min(5, parseInt(mode, 10) || 0));\n");
+        js.append("      var eqOn = ((m & 1) === 1) && ((parseInt(eqPct, 10) || 0) > 0);\n");
+        js.append("      var nrLvl = m >> 1;\n");
+        js.append("      var nP = (nrLvl > 0) ? Math.max(0, Math.min(100, parseInt(nrPct, 10) || 0)) : 0;\n");
+        js.append("      if (nrLvl === 2 && nP < 85) nP = 100;\n");
+        js.append("      var lbl = 'DSP: OFF';\n");
+        js.append("      if (eqOn && nP > 0) lbl = 'EQ+NR ' + nP;\n");
+        js.append("      else if (nP > 0) lbl = (nP >= 95 ? 'NR: MAX' : (nP === 55 ? 'NR: MED' : ('NR: ' + nP + '%')));\n");
+        js.append("      else if (eqOn) lbl = 'DSP: EQ';\n");
+        js.append("      dspBtn.classList.toggle('active', eqOn || nP > 0);\n");
+        js.append("      dspBtn.classList.toggle('nr-med', nP > 0 && nP < 75);\n");
+        js.append("      dspBtn.classList.toggle('nr-max', nP >= 75);\n");
+        js.append("      dspBtn.innerText = lbl;\n");
+        js.append("    };\n");
+        js.append("    if (window.PlayerBridge && window.PlayerBridge.getArchiveDspStateCsv) {\n");
+        js.append("      var stParts = String(window.PlayerBridge.getArchiveDspStateCsv()).split(',');\n");
+        js.append("      window.__syncArchiveDspBtn(stParts[0], stParts[1], stParts[2]);\n");
         js.append("    } else { dspBtn.innerText = 'DSP: OFF'; }\n");
-        js.append("    dspBtn.addEventListener('click', function() {\n");
-        js.append("      if (navigator.vibrate) navigator.vibrate(25);\n");
-        js.append("      if (window.PlayerBridge && window.PlayerBridge.toggleClarityFilter) {\n");
-        js.append("        var state = window.PlayerBridge.toggleClarityFilter();\n");
-        js.append("        syncDspLabel(state);\n");
+        js.append("    var aDspT = null, aDspLong = false;\n");
+        js.append("    dspBtn.addEventListener('pointerdown', function(ev) {\n");
+        js.append("      if (ev.type === 'mousedown' && ev.button !== 0) return;\n");
+        js.append("      clearTimeout(aDspT); aDspLong = false;\n");
+        js.append("      aDspT = setTimeout(function() {\n");
+        js.append("        aDspT = null; aDspLong = true;\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate(35);\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.openAudioSlidersMenu) window.PlayerBridge.openAudioSlidersMenu();\n");
+        js.append("      }, 500);\n");
+        js.append("    });\n");
+        js.append("    dspBtn.addEventListener('pointerup', function() {\n");
+        js.append("      var wasTap = aDspT !== null; clearTimeout(aDspT); aDspT = null;\n");
+        js.append("      if (wasTap && !aDspLong) {\n");
+        js.append("        if (navigator.vibrate) navigator.vibrate(25);\n");
+        js.append("        if (window.PlayerBridge && window.PlayerBridge.cycleArchiveDspMode) {\n");
+        js.append("          var p2 = String(window.PlayerBridge.cycleArchiveDspMode()).split(',');\n");
+        js.append("          window.__syncArchiveDspBtn(p2[0], p2[1], p2[2]);\n");
+        js.append("        }\n");
         js.append("      }\n");
         js.append("    });\n");
+        js.append("    dspBtn.addEventListener('pointerleave', function() { clearTimeout(aDspT); aDspT = null; });\n");
+        js.append("    dspBtn.addEventListener('pointercancel', function() { clearTimeout(aDspT); aDspT = null; });\n");
+        js.append("    dspBtn.addEventListener('contextmenu', function(e) { e.preventDefault(); });\n");
         js.append("    origTopRow.appendChild(dspBtn);\n");
 
         js.append("    var oldTtsBtn = document.getElementById('btn-mode-tts');\n");
@@ -3260,6 +3328,10 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         mainHandler.removeCallbacks(progressTicker);
         isLiveRadioStream = false;
         activeLiveRadioUrl = "";
+        if (dspTrackPlayer != null) {
+            try { dspTrackPlayer.stop(); } catch (Exception ignored) {}
+            dspTrackPlayer = null;
+        }
         if (nativePlayer != null) {
             try { if (nativePlayer.isPlaying()) nativePlayer.stop(); } catch (Exception ignored) {}
             try { nativePlayer.reset(); nativePlayer.release(); } catch (Exception ignored) {}
@@ -3289,7 +3361,18 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         });
     }
 
-    private float[] extractMp3AmplitudeEnvelope(File mp3File) {
+    private static final class DecodedArchivePcm {
+        final float[] samples;
+        final int sampleRate;
+        final float[] envelope;
+        DecodedArchivePcm(float[] samples, int sampleRate, float[] envelope) {
+            this.samples = samples;
+            this.sampleRate = sampleRate;
+            this.envelope = envelope;
+        }
+    }
+
+    private DecodedArchivePcm decodeMp3ToPcmAndEnvelope(File mp3File) {
         int buckets = 240;
         float[] env = new float[buckets];
         MediaExtractor extractor = null;
@@ -3312,16 +3395,22 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                 }
             }
             if (audioTrack >= 0 && format != null && mime != null) {
+                int sampleRate = format.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? format.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 44100;
+                int channelCount = format.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 1;
                 extractor.selectTrack(audioTrack);
                 codec = MediaCodec.createDecoderByType(mime);
                 codec.configure(format, null, null, 0);
                 codec.start();
 
+                List<float[]> chunks = new ArrayList<>(128);
+                int totalMonoSamples = 0;
                 List<Float> windowRmsList = new ArrayList<>(512);
                 MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                 boolean inputDone = false;
                 boolean outputDone = false;
-                int maxDecodeLoops = 2500;
+                int maxDecodeLoops = 6000;
+                // Cap in-memory PCM decode at ~6 minutes (~16M floats) to stay safe on RAM
+                int maxSamplesCap = Math.max(44100 * 360, sampleRate * 360);
 
                 while (!outputDone && maxDecodeLoops-- > 0) {
                     if (!inputDone) {
@@ -3342,27 +3431,49 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                         }
                     }
                     int outIdx = codec.dequeueOutputBuffer(info, 4000);
-                    if (outIdx >= 0) {
+                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        try {
+                            MediaFormat outFmt = codec.getOutputFormat();
+                            if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                            if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channelCount = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                        } catch (Exception ignored) {}
+                    } else if (outIdx >= 0) {
                         ByteBuffer outBuf = codec.getOutputBuffer(outIdx);
                         if (outBuf != null && info.size > 0) {
                             outBuf.position(info.offset);
                             outBuf.limit(info.offset + info.size);
                             ShortBuffer sb = outBuf.order(ByteOrder.nativeOrder()).asShortBuffer();
                             int nShorts = sb.remaining();
-                            int step = 256;
-                            for (int s = 0; s < nShorts; s += step) {
-                                int end = Math.min(nShorts, s + step);
-                                double sumSq = 0;
-                                int peak = 0;
-                                for (int k = s; k < end; k++) {
-                                    int val = Math.abs((int) sb.get(k));
-                                    if (val > peak) peak = val;
-                                    sumSq += (double) val * (double) val;
+                            int ch = Math.max(1, channelCount);
+                            int nFrames = nShorts / ch;
+                            if (nFrames > 0 && totalMonoSamples + nFrames <= maxSamplesCap) {
+                                float[] mono = new float[nFrames];
+                                if (ch == 1) {
+                                    for (int f = 0; f < nFrames; f++) mono[f] = sb.get(f) / 32768.0f;
+                                } else {
+                                    for (int f = 0; f < nFrames; f++) {
+                                        float sum = 0f;
+                                        int base = f * ch;
+                                        for (int c = 0; c < ch; c++) sum += sb.get(base + c);
+                                        mono[f] = (sum / ch) / 32768.0f;
+                                    }
                                 }
-                                int count = Math.max(1, end - s);
-                                float rms = (float) Math.sqrt(sumSq / count);
-                                float combined = (rms * 0.65f) + (peak * 0.35f);
-                                windowRmsList.add(combined);
+                                chunks.add(mono);
+                                totalMonoSamples += nFrames;
+                                int step = 256;
+                                for (int s = 0; s < nFrames; s += step) {
+                                    int end = Math.min(nFrames, s + step);
+                                    double sumSq = 0;
+                                    float peak = 0f;
+                                    for (int k = s; k < end; k++) {
+                                        float val = Math.abs(mono[k]) * 32768f;
+                                        if (val > peak) peak = val;
+                                        sumSq += (double) val * (double) val;
+                                    }
+                                    int count = Math.max(1, end - s);
+                                    float rms = (float) Math.sqrt(sumSq / count);
+                                    windowRmsList.add((rms * 0.65f) + (peak * 0.35f));
+                                }
                             }
                         }
                         codec.releaseOutputBuffer(outIdx, false);
@@ -3395,7 +3506,15 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                             env[b] = Math.min(0.98f, Math.max(0.03f, norm));
                         }
                     }
-                    return env;
+                }
+                if (totalMonoSamples > 256) {
+                    float[] merged = new float[totalMonoSamples];
+                    int pos = 0;
+                    for (float[] chArr : chunks) {
+                        System.arraycopy(chArr, 0, merged, pos, chArr.length);
+                        pos += chArr.length;
+                    }
+                    return new DecodedArchivePcm(merged, sampleRate, env);
                 }
             }
         } catch (Exception ignored) {
@@ -3408,7 +3527,291 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                 try { extractor.release(); } catch (Exception ignored) {}
             }
         }
-        return env;
+        return new DecodedArchivePcm(null, 44100, env);
+    }
+
+    private final class ArchiveDspAudioTrack {
+        private static final int N = 256;
+        private static final int H = 128;
+        private static final int BINS = 129;
+
+        private final float[] pcm;
+        private final int sampleRate;
+        private final Runnable onComplete;
+        private AudioTrack track;
+        private Thread playThread;
+        private volatile boolean stopped = false;
+        private volatile boolean paused = false;
+        private volatile int playCursor = 0;
+        private volatile int pendingSeekSample = -1;
+
+        ArchiveDspAudioTrack(float[] pcm, int sampleRate, Runnable onComplete) {
+            this.pcm = pcm;
+            this.sampleRate = Math.max(8000, sampleRate);
+            this.onComplete = onComplete;
+        }
+
+        boolean isPlaying() { return !stopped && !paused; }
+        int getDurationMs() { return (int) ((pcm.length * 1000L) / sampleRate); }
+        int getCurrentPositionMs() { return (int) ((playCursor * 1000L) / sampleRate); }
+        void pause() { paused = true; try { if (track != null) track.pause(); } catch (Exception ignored) {} }
+        void resume() { paused = false; try { if (track != null) track.play(); } catch (Exception ignored) {} }
+        void seekToMs(int ms) {
+            int target = (int) (((long) Math.max(0, ms) * sampleRate) / 1000L);
+            pendingSeekSample = Math.max(0, Math.min(pcm.length - 1, target));
+        }
+        void stop() {
+            stopped = true;
+            paused = false;
+            try { if (track != null) { track.pause(); track.flush(); track.stop(); track.release(); } } catch (Exception ignored) {}
+            track = null;
+        }
+
+        void start() {
+            int minBuf = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            int bufBytes = Math.max(minBuf * 2, 4096);
+            if (Build.VERSION.SDK_INT >= 21) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build();
+                AudioFormat fmt = new AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build();
+                track = new AudioTrack(attrs, fmt, bufBytes, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
+            } else {
+                track = new AudioTrack(AudioManager.STREAM_MUSIC, sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes, AudioTrack.MODE_STREAM);
+            }
+            track.play();
+            playThread = new Thread(this::runLoop, "ArchiveDspTrack");
+            playThread.start();
+        }
+
+        private void runLoop() {
+            int[] rev = new int[N];
+            for (int i = 0; i < N; i++) { int r = 0, x = i; for (int b = 0; b < 8; b++) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }
+            float[] twR = new float[H], twI = new float[H], win = new float[N];
+            for (int k = 0; k < H; k++) { double ang = -2.0 * Math.PI * k / N; twR[k] = (float) Math.cos(ang); twI[k] = (float) Math.sin(ang); }
+            for (int i = 0; i < N; i++) win[i] = (float) Math.sin(Math.PI * (i + 0.5) / N);
+
+            float[] inBuf = new float[N], outOv = new float[H];
+            float[] re = new float[N], im = new float[N];
+            float[] noiseP = new float[BINS], prevOutP = new float[BINS];
+            float[] gainArr = new float[BINS], smGain = new float[BINS];
+            for (int i = 0; i < BINS; i++) { noiseP[i] = 1e-5f; smGain[i] = 1f; }
+            int silentF = 10, learnF = 5;
+            boolean prevNrOn = false;
+
+            // Biquad states: High-Pass, Low-Pass, Peaking
+            float hpX1 = 0, hpX2 = 0, hpY1 = 0, hpY2 = 0;
+            float lpX1 = 0, lpX2 = 0, lpY1 = 0, lpY2 = 0;
+            float pkX1 = 0, pkX2 = 0, pkY1 = 0, pkY2 = 0;
+            float compEnv = 0f;
+            int lastEqPct = -1;
+            float hpB0 = 1, hpB1 = 0, hpB2 = 0, hpA1 = 0, hpA2 = 0;
+            float lpB0 = 1, lpB1 = 0, lpB2 = 0, lpA1 = 0, lpA2 = 0;
+            float pkB0 = 1, pkB1 = 0, pkB2 = 0, pkA1 = 0, pkA2 = 0;
+
+            float[] hopIn = new float[H];
+            float[] hopOut = new float[H];
+            short[] pcmShorts = new short[H];
+            int vLo = Math.max(1, (int) Math.floor(300.0 * N / sampleRate));
+            int vHi = Math.min(BINS - 2, (int) Math.ceil(3600.0 * N / sampleRate));
+            boolean completedNaturally = false;
+
+            try {
+                while (!stopped) {
+                    if (paused) {
+                        try { Thread.sleep(25); } catch (InterruptedException ignored) {}
+                        continue;
+                    }
+                    int sk = pendingSeekSample;
+                    if (sk >= 0) {
+                        playCursor = sk;
+                        pendingSeekSample = -1;
+                        for (int i = 0; i < N; i++) inBuf[i] = 0f;
+                        for (int i = 0; i < H; i++) outOv[i] = 0f;
+                        learnF = 5;
+                    }
+                    int cur = playCursor;
+                    if (cur >= pcm.length) {
+                        completedNaturally = true;
+                        break;
+                    }
+                    int avail = Math.min(H, pcm.length - cur);
+                    for (int i = 0; i < avail; i++) hopIn[i] = pcm[cur + i];
+                    for (int i = avail; i < H; i++) hopIn[i] = 0f;
+                    playCursor = cur + avail;
+
+                    int m = archiveDspMode;
+                    int eqPct = ((m & 1) == 1) ? Math.max(0, Math.min(100, archiveEqPct)) : 0;
+                    int nrLvl = m >> 1;
+                    int nrPct = (nrLvl > 0) ? Math.max(0, Math.min(100, archiveNrPct)) : 0;
+                    if (nrLvl == 2 && nrPct < 85) nrPct = 100;
+
+                    if (eqPct != lastEqPct) {
+                        lastEqPct = eqPct;
+                        double e = eqPct / 100.0;
+                        if (eqPct > 0) {
+                            // High-pass (Butterworth Q=0.707)
+                            double fHp = Math.min(sampleRate * 0.42, 40.0 + 300.0 * e);
+                            double w0 = 2.0 * Math.PI * fHp / sampleRate, cw = Math.cos(w0), al = Math.sin(w0) / (2.0 * 0.7071);
+                            double a0 = 1.0 + al;
+                            hpB0 = (float) (((1.0 + cw) / 2.0) / a0); hpB1 = (float) (-(1.0 + cw) / a0); hpB2 = hpB0;
+                            hpA1 = (float) ((-2.0 * cw) / a0); hpA2 = (float) ((1.0 - al) / a0);
+                            // Low-pass (Butterworth Q=0.707)
+                            double fLp = Math.min(sampleRate * 0.45, Math.max(1200.0, 16000.0 - 12500.0 * Math.sqrt(e)));
+                            double wL = 2.0 * Math.PI * fLp / sampleRate, cwL = Math.cos(wL), alL = Math.sin(wL) / (2.0 * 0.7071);
+                            double a0L = 1.0 + alL;
+                            lpB0 = (float) (((1.0 - cwL) / 2.0) / a0L); lpB1 = (float) ((1.0 - cwL) / a0L); lpB2 = lpB0;
+                            lpA1 = (float) ((-2.0 * cwL) / a0L); lpA2 = (float) ((1.0 - alL) / a0L);
+                            // Peaking EQ @ 2150 Hz, Q=1.1, gain = 10*e dB
+                            double fPk = Math.min(sampleRate * 0.42, 2150.0);
+                            double A = Math.pow(10.0, (10.0 * e) / 40.0);
+                            double wP = 2.0 * Math.PI * fPk / sampleRate, cwP = Math.cos(wP), alP = Math.sin(wP) / (2.0 * 1.1);
+                            double a0P = 1.0 + alP / A;
+                            pkB0 = (float) ((1.0 + alP * A) / a0P); pkB1 = (float) ((-2.0 * cwP) / a0P); pkB2 = (float) ((1.0 - alP * A) / a0P);
+                            pkA1 = (float) ((-2.0 * cwP) / a0P); pkA2 = (float) ((1.0 - alP / A) / a0P);
+                        }
+                    }
+
+                    // Stage 1: High-pass + Low-pass before NR when EQ is active
+                    if (eqPct > 0) {
+                        for (int i = 0; i < H; i++) {
+                            float x = hopIn[i];
+                            float y = hpB0 * x + hpB1 * hpX1 + hpB2 * hpX2 - hpA1 * hpY1 - hpA2 * hpY2;
+                            hpX2 = hpX1; hpX1 = x; hpY2 = hpY1; hpY1 = y;
+                            float y2 = lpB0 * y + lpB1 * lpX1 + lpB2 * lpX2 - lpA1 * lpY1 - lpA2 * lpY2;
+                            lpX2 = lpX1; lpX1 = y; lpY2 = lpY1; lpY1 = y2;
+                            hopIn[i] = y2;
+                        }
+                    }
+
+                    // Stage 2: Spectral Wiener NR (exact same algorithm as live scanner)
+                    if (nrPct <= 0) {
+                        System.arraycopy(hopIn, 0, hopOut, 0, H);
+                        System.arraycopy(inBuf, H, inBuf, 0, H);
+                        System.arraycopy(hopIn, 0, inBuf, H, H);
+                        prevNrOn = false;
+                        silentF = 10;
+                    } else {
+                        if (!prevNrOn) { learnF = 5; for (int i = 0; i < H; i++) outOv[i] = 0f; }
+                        prevNrOn = true;
+                        double s = Math.max(0.05, Math.min(1.0, nrPct / 100.0));
+                        float overSub = (float) (0.9 + 2.3 * s);
+                        float gFloor = (float) (0.28 * Math.pow(0.14, s));
+                        float alpha = (float) (0.90 + 0.055 * s);
+                        float gateFloor = (float) (0.52 - 0.40 * s);
+
+                        System.arraycopy(inBuf, H, inBuf, 0, H);
+                        System.arraycopy(hopIn, 0, inBuf, H, H);
+                        float fp = 0f;
+                        for (int i = 0; i < N; i++) fp += inBuf[i] * inBuf[i];
+                        fp /= N;
+                        if (fp < 1e-8f) {
+                            silentF++;
+                            for (int i = 0; i < H; i++) { hopOut[i] = outOv[i]; outOv[i] = 0f; }
+                        } else {
+                            if (silentF >= 8) learnF = 5;
+                            silentF = 0;
+                            for (int i = 0; i < N; i++) { re[i] = inBuf[i] * win[i]; im[i] = 0f; }
+                            fft256(re, im, rev, twR, twI, false);
+                            float peakSnr = 0f;
+                            for (int k = 0; k < BINS; k++) {
+                                float P = re[k] * re[k] + im[k] * im[k];
+                                if (learnF > 0) noiseP[k] = (learnF == 5) ? P : (0.6f * noiseP[k] + 0.4f * P);
+                                else if (P < noiseP[k]) noiseP[k] = 0.88f * noiseP[k] + 0.12f * P;
+                                else if (P < 2.2f * noiseP[k]) noiseP[k] = 0.994f * noiseP[k] + 0.006f * P;
+                                else noiseP[k] = 0.9992f * noiseP[k] + 0.0008f * P;
+                                float np = noiseP[k] * 1.65f + 1e-10f;
+                                float postSnr = P / np;
+                                if (k >= vLo && k <= vHi && postSnr > peakSnr) peakSnr = postSnr;
+                                float priorSnr = alpha * (prevOutP[k] / np) + (1f - alpha) * Math.max(0f, postSnr - 1f);
+                                float g = priorSnr / (priorSnr + overSub);
+                                if (g < gFloor) g = gFloor; else if (g > 1f) g = 1f;
+                                gainArr[k] = g;
+                            }
+                            if (learnF > 0) learnF--;
+                            float vadScale = (peakSnr < 4.2f) ? (gateFloor + (1f - gateFloor) * Math.max(0f, (peakSnr - 2.0f) / 2.2f)) : 1f;
+                            for (int k = 0; k < BINS; k++) {
+                                float gf = (k > 0 && k < BINS - 1) ? (0.2f * gainArr[k - 1] + 0.6f * gainArr[k] + 0.2f * gainArr[k + 1]) : gainArr[k];
+                                float sg = 0.48f * smGain[k] + 0.52f * (gf * vadScale);
+                                if (sg < gFloor) sg = gFloor; else if (sg > 1f) sg = 1f;
+                                smGain[k] = sg;
+                                re[k] *= sg; im[k] *= sg;
+                                prevOutP[k] = re[k] * re[k] + im[k] * im[k];
+                                if (k > 0 && k < H) { re[N - k] = re[k]; im[N - k] = -im[k]; }
+                            }
+                            fft256(re, im, rev, twR, twI, true);
+                            for (int i = 0; i < H; i++) {
+                                hopOut[i] = outOv[i] + re[i] * win[i];
+                                outOv[i] = re[H + i] * win[H + i];
+                            }
+                        }
+                    }
+
+                    // Stage 3: Peaking voice presence EQ + gentle soft-knee compressor when EQ is active
+                    if (eqPct > 0) {
+                        float e = eqPct / 100.0f;
+                        float thresh = (float) Math.pow(10.0, (-22.0 * e) / 20.0);
+                        float ratio = 1.0f + 4.5f * e;
+                        float makeup = 1.0f + 0.45f * e;
+                        for (int i = 0; i < H; i++) {
+                            float x = hopOut[i];
+                            float y = pkB0 * x + pkB1 * pkX1 + pkB2 * pkX2 - pkA1 * pkY1 - pkA2 * pkY2;
+                            pkX2 = pkX1; pkX1 = x; pkY2 = pkY1; pkY1 = y;
+                            float absY = Math.abs(y);
+                            compEnv = (absY > compEnv) ? (0.85f * compEnv + 0.15f * absY) : (0.996f * compEnv + 0.004f * absY);
+                            float cg = 1f;
+                            if (compEnv > thresh && compEnv > 1e-6f) {
+                                cg = (float) Math.pow(compEnv / thresh, (1.0f / ratio) - 1.0f);
+                            }
+                            hopOut[i] = y * cg * makeup;
+                        }
+                    }
+
+                    for (int i = 0; i < avail; i++) {
+                        float v = hopOut[i];
+                        if (v > 0.98f) v = 0.98f; else if (v < -0.98f) v = -0.98f;
+                        pcmShorts[i] = (short) (v * 32767f);
+                    }
+                    AudioTrack t = track;
+                    if (t != null && !stopped) {
+                        t.write(pcmShorts, 0, avail);
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (completedNaturally && !stopped && onComplete != null) {
+                    mainHandler.post(onComplete);
+                }
+            }
+        }
+
+        private void fft256(float[] re, float[] im, int[] rev, float[] twR, float[] twI, boolean inv) {
+            for (int i = 0; i < N; i++) {
+                int j = rev[i];
+                if (j > i) { float t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+            }
+            for (int size = 2; size <= N; size <<= 1) {
+                int half = size >> 1, step = N / size;
+                for (int s = 0; s < N; s += size) {
+                    for (int m = 0, twIdx = 0; m < half; m++, twIdx += step) {
+                        float wr = twR[twIdx], wi = inv ? -twI[twIdx] : twI[twIdx];
+                        int p1 = s + m, p2 = p1 + half;
+                        float tr = wr * re[p2] - wi * im[p2], ti = wr * im[p2] + wi * re[p2];
+                        re[p2] = re[p1] - tr; im[p2] = im[p1] - ti;
+                        re[p1] += tr; im[p1] += ti;
+                    }
+                }
+            }
+            if (inv) {
+                float sc = 1.0f / N;
+                for (int i = 0; i < N; i++) { re[i] *= sc; im[i] *= sc; }
+            }
+        }
     }
 
     private void playLiveRadioUrlNatively(final String streamUrl, final String stationName) {
@@ -3474,17 +3877,32 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                 conn.disconnect();
                 if (reqId != currentStreamReqId) return;
 
-                final float[] env = extractMp3AmplitudeEnvelope(tempMp3);
+                final DecodedArchivePcm decoded = decodeMp3ToPcmAndEnvelope(tempMp3);
 
                 mainHandler.post(() -> {
                     if (reqId != currentStreamReqId) return;
                     try {
+                        if (dspTrackPlayer != null) {
+                            try { dspTrackPlayer.stop(); } catch (Exception ignored) {}
+                            dspTrackPlayer = null;
+                        }
                         if (nativePlayer != null) {
                             try { nativePlayer.reset(); nativePlayer.release(); } catch (Exception ignored) {}
                             nativePlayer = null;
                         }
                         isLiveRadioStream = false;
-                        currentEnvelope = env;
+                        currentEnvelope = decoded.envelope;
+                        if (decoded.samples != null && decoded.samples.length > 256) {
+                            dspTrackPlayer = new ArchiveDspAudioTrack(decoded.samples, decoded.sampleRate, () -> {
+                                if (reqId != currentStreamReqId) return;
+                                stopArchiveOnlyPlayer();
+                                if (playerWeb != null) playerWeb.evaluateJavascript("if(window.onNativePlayEnded)window.onNativePlayEnded();", null);
+                            });
+                            dspTrackPlayer.start();
+                            if (playerWeb != null) playerWeb.evaluateJavascript("if(window.onNativePlayStarted)window.onNativePlayStarted();", null);
+                            mainHandler.post(progressTicker);
+                            return;
+                        }
                         nativePlayer = new MediaPlayer();
                         nativePlayer.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
                         if (Build.VERSION.SDK_INT >= 21) {
@@ -3879,6 +4297,51 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         }
 
         @JavascriptInterface
+        public String getArchiveDspStateCsv() {
+            return archiveDspMode + "," + archiveEqPct + "," + archiveNrPct;
+        }
+
+        @JavascriptInterface
+        public String cycleArchiveDspMode() {
+            int cur = archiveDspMode;
+            boolean curEq = (cur & 1) == 1;
+            boolean curNr = (cur >> 1) > 0;
+            int nrOnLvl = (archiveNrPct >= 75) ? 2 : 1;
+            int nxt;
+            if (!curEq && !curNr) nxt = 1;
+            else if (curEq && !curNr) nxt = (nrOnLvl << 1);
+            else if (!curEq && curNr) nxt = (nrOnLvl << 1) | 1;
+            else nxt = 0;
+            if ((nxt & 1) == 1 && archiveEqPct == 0) archiveEqPct = 75;
+            if ((nxt >> 1) > 0 && archiveNrPct == 0) archiveNrPct = (nrOnLvl == 2 ? 100 : 55);
+            archiveDspMode = nxt;
+            clarityFilterEnabled = nxt > 0;
+            prefs.edit()
+                    .putInt("archive_dsp_mode", nxt)
+                    .putBoolean("clarity_filter_on", clarityFilterEnabled)
+                    .putInt("dsp_eq_pct", archiveEqPct)
+                    .putInt("nr_strength_pct", archiveNrPct)
+                    .apply();
+            final String msg = "EQ: " + (((nxt & 1) == 1) ? (archiveEqPct + "%") : "OFF")
+                    + " | NR: " + (((nxt >> 1) > 0) ? (archiveNrPct + "%") : "OFF");
+            mainHandler.post(() -> {
+                if (speechEqualizer != null) {
+                    try {
+                        speechEqualizer.setEnabled(clarityFilterEnabled);
+                        if (clarityFilterEnabled) configureSpeechBands(speechEqualizer);
+                    } catch (Exception ignored) {}
+                }
+                Toast.makeText(PlayerActivity.this, msg, Toast.LENGTH_SHORT).show();
+            });
+            return archiveDspMode + "," + archiveEqPct + "," + archiveNrPct;
+        }
+
+        @JavascriptInterface
+        public void openAudioSlidersMenu() {
+            mainHandler.post(() -> MainActivity.openAudioSlidersFromExternal(PlayerActivity.this));
+        }
+
+        @JavascriptInterface
         public boolean toggleClarityFilter() {
             clarityFilterEnabled = !clarityFilterEnabled;
             prefs.edit().putBoolean("clarity_filter_on", clarityFilterEnabled).apply();
@@ -3975,7 +4438,13 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         @JavascriptInterface
         public void seekToSeconds(final int sec) {
             mainHandler.post(() -> {
-                try { if (nativePlayer != null && !isLiveRadioStream) nativePlayer.seekTo(sec * 1000); } catch (Exception ignored) {}
+                try {
+                    if (!isLiveRadioStream) {
+                        ArchiveDspAudioTrack curTrack = dspTrackPlayer;
+                        if (curTrack != null) curTrack.seekToMs(sec * 1000);
+                        else if (nativePlayer != null) nativePlayer.seekTo(sec * 1000);
+                    }
+                } catch (Exception ignored) {}
             });
         }
 
@@ -3991,6 +4460,16 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                         boolean pl = MainActivity.PriorityRadioEngine.isRadioPlaying();
                         if (playerWeb != null) playerWeb.evaluateJavascript("if(typeof setPlayingUI==='function')setPlayingUI(" + pl + ");renderPlaylist();", null);
                         if (pl) mainHandler.post(progressTicker);
+                    } else if (dspTrackPlayer != null) {
+                        ArchiveDspAudioTrack curTrack = dspTrackPlayer;
+                        if (curTrack.isPlaying()) {
+                            curTrack.pause();
+                            if (playerWeb != null) playerWeb.evaluateJavascript("if(typeof setPlayingUI==='function')setPlayingUI(false);renderPlaylist();", null);
+                        } else {
+                            curTrack.resume();
+                            if (playerWeb != null) playerWeb.evaluateJavascript("if(typeof setPlayingUI==='function')setPlayingUI(true);renderPlaylist();", null);
+                            mainHandler.post(progressTicker);
+                        }
                     } else if (nativePlayer != null) {
                         if (nativePlayer.isPlaying()) {
                             nativePlayer.pause();

@@ -218,6 +218,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
+    public static void openAudioSlidersFromExternal(final Activity host) {
+        final MainActivity inst = sActiveMainInstance;
+        if (inst != null && host != null) {
+            host.runOnUiThread(() -> inst.showTtsVoicePickerDialogOn(host));
+        }
+    }
+
     public static boolean disconnectTailscaleIfUsedStatic() {
         MainActivity inst = sActiveMainInstance;
         if (inst != null) {
@@ -6703,6 +6710,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private void syncAudioSlidersToWebView(final int eqPct, final int nrPct, final String banksCsv, final boolean showHud) {
+        PlayerActivity.applyLiveAudioSlidersStatic(eqPct, nrPct);
         final WebView wv = (webView != null) ? webView : sMainWebViewRef;
         if (wv == null) return;
         final String qBanks = JSONObject.quote(banksCsv != null ? banksCsv : DEFAULT_DSP_NR_BANKS_CSV);
@@ -7111,7 +7119,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                         .putInt("nr_strength_pct", curNrPct[0])
                         .putString("dsp_nr_banks_csv", banksCsv)
                         .putInt("scanner_dsp_mode", mode)
+                        .putInt("archive_dsp_mode", mode)
                         .putBoolean("scanner_dsp_on", mode > 0)
+                        .putBoolean("clarity_filter_on", mode > 0)
                         .apply();
                 saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), false);
             }
