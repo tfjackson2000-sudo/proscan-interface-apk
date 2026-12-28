@@ -2682,7 +2682,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             root.put("sig_meter_style", prefs.getInt("sig_meter_style", 0));
             root.put("scanner_lite_on", prefs.getBoolean("scanner_lite_on", false));
             int dspModePref = prefs.contains("scanner_dsp_mode")
-                    ? Math.max(0, Math.min(3, prefs.getInt("scanner_dsp_mode", 1)))
+                    ? Math.max(0, Math.min(5, prefs.getInt("scanner_dsp_mode", 1)))
                     : (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
             root.put("scanner_dsp_on", dspModePref > 0);
             root.put("scanner_dsp_mode", dspModePref);
@@ -2740,7 +2740,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             ws.put("proscan_sig_meter_style_v1", String.valueOf(prefs.getInt("sig_meter_style", 0)));
             ws.put("proscan_scanner_lite_v1", String.valueOf(prefs.getBoolean("scanner_lite_on", false)));
             int dspModeWs = prefs.contains("scanner_dsp_mode")
-                    ? Math.max(0, Math.min(3, prefs.getInt("scanner_dsp_mode", 1)))
+                    ? Math.max(0, Math.min(5, prefs.getInt("scanner_dsp_mode", 1)))
                     : (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
             ws.put("proscan_scanner_dsp_v1", String.valueOf(dspModeWs > 0));
             ws.put("proscan_scanner_dsp_mode_v1", String.valueOf(dspModeWs));
@@ -2877,12 +2877,12 @@ public class MainActivity extends Activity implements SensorEventListener {
                 ed.putBoolean("scanner_lite_on", "true".equals(webStorage.optString("proscan_scanner_lite_v1", "false")));
             }
             if (root.has("scanner_dsp_mode")) {
-                int dm = Math.max(0, Math.min(3, root.optInt("scanner_dsp_mode", 1)));
+                int dm = Math.max(0, Math.min(5, root.optInt("scanner_dsp_mode", 1)));
                 ed.putInt("scanner_dsp_mode", dm);
                 ed.putBoolean("scanner_dsp_on", dm > 0);
             } else if (webStorage != null && webStorage.has("proscan_scanner_dsp_mode_v1")) {
                 try {
-                    int dm = Math.max(0, Math.min(3, Integer.parseInt(webStorage.optString("proscan_scanner_dsp_mode_v1", "1"))));
+                    int dm = Math.max(0, Math.min(5, Integer.parseInt(webStorage.optString("proscan_scanner_dsp_mode_v1", "1"))));
                     ed.putInt("scanner_dsp_mode", dm);
                     ed.putBoolean("scanner_dsp_on", dm > 0);
                 } catch (Exception ignored) {}
@@ -3287,7 +3287,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         @JavascriptInterface
         public void setScannerDspModePref(final int mode) {
-            final int clamped = Math.max(0, Math.min(3, mode));
+            final int clamped = Math.max(0, Math.min(5, mode));
             prefs.edit().putInt("scanner_dsp_mode", clamped).putBoolean("scanner_dsp_on", clamped > 0).apply();
             mainHandler.post(() -> saveBackupJsonToDownloads(prefs.getString("shared_web_storage", "{}"), false));
         }
@@ -3321,7 +3321,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
                 if (ws.has("proscan_scanner_dsp_mode_v1")) {
                     try {
-                        int dm = Math.max(0, Math.min(3, Integer.parseInt(ws.optString("proscan_scanner_dsp_mode_v1", "1"))));
+                        int dm = Math.max(0, Math.min(5, Integer.parseInt(ws.optString("proscan_scanner_dsp_mode_v1", "1"))));
                         ed.putInt("scanner_dsp_mode", dm);
                         ed.putBoolean("scanner_dsp_on", dm > 0);
                     } catch (Exception ignored) {}
@@ -3373,7 +3373,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 root.put("sig_meter_style", prefs.getInt("sig_meter_style", 0));
                 root.put("scanner_lite_on", prefs.getBoolean("scanner_lite_on", false));
                 int syncDspMode = prefs.contains("scanner_dsp_mode")
-                        ? Math.max(0, Math.min(3, prefs.getInt("scanner_dsp_mode", 1)))
+                        ? Math.max(0, Math.min(5, prefs.getInt("scanner_dsp_mode", 1)))
                         : (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
                 root.put("scanner_dsp_on", syncDspMode > 0);
                 root.put("scanner_dsp_mode", syncDspMode);
@@ -3704,7 +3704,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         int meterPref = prefs.getInt("sig_meter_style", -1);
         int litePref = prefs.contains("scanner_lite_on") ? (prefs.getBoolean("scanner_lite_on", false) ? 1 : 0) : -1;
         int dspModePref = prefs.contains("scanner_dsp_mode")
-                ? Math.max(0, Math.min(3, prefs.getInt("scanner_dsp_mode", 1)))
+                ? Math.max(0, Math.min(5, prefs.getInt("scanner_dsp_mode", 1)))
                 : (prefs.contains("scanner_dsp_on") ? (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0) : -1);
         String safeNativeLastSkin = JSONObject.quote(prefs.getString("last_skin_id", ""));
 
@@ -3884,10 +3884,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        'html[data-scanner-lite=\"true\"] .top-right-group .btn{font-size:12px!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .scanner-nav-6{grid-template-columns:repeat(3,minmax(0,1fr))!important;height:40px!important;gap:7px!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .scanner-nav-6 .btn{font-size:12px!important;font-weight:900!important;letter-spacing:0.5px!important;}' +\n");
-        js.append("        '#btn-scanner-dsp.nr-med{border-color:#38bdf8!important;color:#e0f2fe!important;box-shadow:0 0 8px rgba(56,189,248,0.45)!important;}' +\n");
-        js.append("        '#btn-scanner-dsp.nr-max{border-color:#10b981!important;color:#d1fae5!important;box-shadow:0 0 10px rgba(16,185,129,0.55)!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] #proscan-login-open, html[data-scanner-lite=\"true\"] #btn-brand-open, html[data-scanner-lite=\"true\"] #btn-scanner-dsp{display:none!important;}' +\n");
-        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(n+4){display:none!important;}' +\n");
+        js.append("        '#btn-scanner-dsp.nr-med, #btn-lite-dsp.nr-med{border-color:#38bdf8!important;color:#e0f2fe!important;box-shadow:0 0 8px rgba(56,189,248,0.45)!important;}' +\n");
+        js.append("        '#btn-scanner-dsp.nr-max, #btn-lite-dsp.nr-max{border-color:#10b981!important;color:#d1fae5!important;box-shadow:0 0 10px rgba(16,185,129,0.55)!important;}' +\n");
+        js.append("        '#btn-lite-dsp{display:none!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] #proscan-login-open, html[data-scanner-lite=\"true\"] #btn-brand-open, html[data-scanner-lite=\"true\"] #btn-scanner-dsp, html[data-scanner-lite=\"true\"] .essential-controls .lo-btn{display:none!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] #btn-lite-dsp{display:flex!important;}' +\n");
+        js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > *:nth-child(n+5){display:none!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .essential-controls{grid-template-columns:repeat(3,minmax(0,1fr))!important;grid-auto-rows:44px!important;gap:7px!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .essential-controls > .btn{font-size:13px!important;font-weight:900!important;letter-spacing:0.5px!important;}' +\n");
         js.append("        'html[data-scanner-lite=\"true\"] .numpad > *:nth-child(10), html[data-scanner-lite=\"true\"] .numpad > *:nth-child(12){display:none!important;}' +\n");
@@ -4938,9 +4940,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      var nativeDspModePref = ").append(dspModePref).append(";\n");
         js.append("      var lsDspModeRaw = localStorage.getItem('proscan_scanner_dsp_mode_v1');\n");
         js.append("      var initDspModeVal = (nativeDspModePref >= 0) ? nativeDspModePref : ((lsDspModeRaw !== null && lsDspModeRaw !== '') ? (parseInt(lsDspModeRaw, 10) || 0) : (localStorage.getItem('proscan_scanner_dsp_v1') === 'false' ? 0 : 1));\n");
-        js.append("      window.__scannerDspMode = Math.max(0, Math.min(3, initDspModeVal));\n");
+        js.append("      window.__scannerDspMode = Math.max(0, Math.min(5, initDspModeVal));\n");
         js.append("      window.__scannerDspOn = window.__scannerDspMode > 0;\n");
-        js.append("      window.__lastActiveDspMode = (window.__scannerDspMode > 0) ? window.__scannerDspMode : 2;\n");
         js.append("      if (!window.__createSpectralNrNode) {\n");
         js.append("        window.__createSpectralNrNode = function(ctx, getModeFn) {\n");
         js.append("          var N = 256, H = 128, BINS = 129;\n");
@@ -4973,19 +4974,19 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          var proc = ctx.createScriptProcessor(512, 1, 1);\n");
         js.append("          proc.onaudioprocess = function(ev) {\n");
         js.append("            var inp = ev.inputBuffer.getChannelData(0), out = ev.outputBuffer.getChannelData(0);\n");
-        js.append("            var mode = getModeFn ? getModeFn() : 0;\n");
-        js.append("            if (mode < 2) {\n");
+        js.append("            var nrLvl = getModeFn ? getModeFn() : 0;\n");
+        js.append("            if (nrLvl < 1) {\n");
         js.append("              out.set(inp);\n");
         js.append("              if (inp.length >= N) inBuf.set(inp.subarray(inp.length - N));\n");
-        js.append("              silentF = 10; prevMode = mode;\n");
+        js.append("              silentF = 10; prevMode = nrLvl;\n");
         js.append("              return;\n");
         js.append("            }\n");
-        js.append("            if (prevMode < 2) { learnF = 5; outOv.fill(0); }\n");
-        js.append("            prevMode = mode;\n");
-        js.append("            var overSub = (mode === 3) ? 3.0 : 1.85;\n");
-        js.append("            var gFloor = (mode === 3) ? 0.04 : 0.12;\n");
-        js.append("            var alpha = (mode === 3) ? 0.95 : 0.93;\n");
-        js.append("            var gateFloor = (mode === 3) ? 0.12 : 0.32;\n");
+        js.append("            if (prevMode < 1) { learnF = 5; outOv.fill(0); }\n");
+        js.append("            prevMode = nrLvl;\n");
+        js.append("            var overSub = (nrLvl === 2) ? 3.0 : 1.85;\n");
+        js.append("            var gFloor = (nrLvl === 2) ? 0.04 : 0.12;\n");
+        js.append("            var alpha = (nrLvl === 2) ? 0.95 : 0.93;\n");
+        js.append("            var gateFloor = (nrLvl === 2) ? 0.12 : 0.32;\n");
         js.append("            var sr = ctx.sampleRate || 48000;\n");
         js.append("            var vLo = Math.max(1, Math.floor(300 * N / sr));\n");
         js.append("            var vHi = Math.min(BINS - 2, Math.ceil(3600 * N / sr));\n");
@@ -5048,7 +5049,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("            var ctx = window.audioContext;\n");
         js.append("            var hp = ctx.createBiquadFilter(); hp.type = 'highpass';\n");
         js.append("            var lp = ctx.createBiquadFilter(); lp.type = 'lowpass';\n");
-        js.append("            var nr = window.__createSpectralNrNode(ctx, function(){ return window.__scannerDspMode || 0; });\n");
+        js.append("            var nr = window.__createSpectralNrNode(ctx, function(){ return (window.__scannerDspMode || 0) >> 1; });\n");
         js.append("            var peak = ctx.createBiquadFilter(); peak.type = 'peaking';\n");
         js.append("            var comp = ctx.createDynamicsCompressor();\n");
         js.append("            comp.knee.value = 8; comp.attack.value = 0.002; comp.release.value = 0.20;\n");
@@ -5062,33 +5063,48 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        if (window.__dspNodes) {\n");
         js.append("          try {\n");
         js.append("            var m = window.__scannerDspMode || 0;\n");
-        js.append("            window.__dspNodes.hp.frequency.value = (m === 0) ? 35 : (m === 1 ? 340 : (m === 2 ? 300 : 320));\n");
-        js.append("            window.__dspNodes.lp.frequency.value = (m === 0) ? 16000 : (m === 1 ? 3900 : (m === 2 ? 3700 : 3400));\n");
-        js.append("            window.__dspNodes.peak.frequency.value = (m === 3) ? 2100 : 2150;\n");
+        js.append("            var eqOn = (m & 1) === 1, nrLvl = m >> 1;\n");
+        js.append("            window.__dspNodes.hp.frequency.value = eqOn ? 340 : 35;\n");
+        js.append("            window.__dspNodes.lp.frequency.value = eqOn ? (nrLvl > 0 ? 3600 : 3900) : 16000;\n");
+        js.append("            window.__dspNodes.peak.frequency.value = 2150;\n");
         js.append("            window.__dspNodes.peak.Q.value = 1.1;\n");
-        js.append("            window.__dspNodes.peak.gain.value = (m === 0) ? 0 : (m === 1 ? 8.5 : (m === 2 ? 7.0 : 7.5));\n");
-        js.append("            window.__dspNodes.comp.threshold.value = (m === 0) ? 0 : (m === 1 ? -24 : (m === 2 ? -22 : -20));\n");
-        js.append("            window.__dspNodes.comp.ratio.value = (m === 0) ? 1 : (m === 1 ? 6 : (m === 2 ? 4.5 : 4.0));\n");
+        js.append("            window.__dspNodes.peak.gain.value = eqOn ? (nrLvl > 0 ? 7.0 : 8.5) : 0;\n");
+        js.append("            window.__dspNodes.comp.threshold.value = eqOn ? (nrLvl > 0 ? -22 : -24) : 0;\n");
+        js.append("            window.__dspNodes.comp.ratio.value = eqOn ? (nrLvl > 0 ? 4.5 : 6.0) : 1;\n");
         js.append("          } catch(e) {}\n");
         js.append("        }\n");
         js.append("      };\n");
 
         js.append("      var dspBtn = document.createElement('button');\n");
         js.append("      dspBtn.id = 'btn-scanner-dsp'; dspBtn.className = 'btn'; dspBtn.type = 'button';\n");
-        js.append("      var dspLabels = ['DSP: OFF', 'DSP: EQ', 'NR: MED', 'NR: MAX'];\n");
-        js.append("      var dspHudLabels = ['DSP / NR: OFF', 'DSP: VOICE EQ', 'NOISE REDUCTION: MED', 'NOISE REDUCTION: MAX'];\n");
+        js.append("      var liteDspBtn = document.getElementById('btn-lite-dsp');\n");
+        js.append("      if (!liteDspBtn) {\n");
+        js.append("        var essBox = document.querySelector('.essential-controls');\n");
+        js.append("        var loBtnEl = essBox ? essBox.querySelector('.lo-btn') : null;\n");
+        js.append("        if (essBox) {\n");
+        js.append("          liteDspBtn = document.createElement('button');\n");
+        js.append("          liteDspBtn.id = 'btn-lite-dsp'; liteDspBtn.className = 'btn'; liteDspBtn.type = 'button';\n");
+        js.append("          if (loBtnEl && loBtnEl.nextSibling) essBox.insertBefore(liteDspBtn, loBtnEl.nextSibling);\n");
+        js.append("          else essBox.appendChild(liteDspBtn);\n");
+        js.append("        }\n");
+        js.append("      }\n");
+        js.append("      var dspLabels = ['DSP: OFF', 'DSP: EQ', 'NR: MED', 'EQ+NR: M', 'NR: MAX', 'EQ+NR: X'];\n");
+        js.append("      var dspHudLabels = ['EQ: OFF | NR: OFF', 'EQ: ON | NR: OFF', 'EQ: OFF | NR: MED', 'EQ: ON | NR: MED', 'EQ: OFF | NR: MAX', 'EQ: ON | NR: MAX'];\n");
         js.append("      function syncDspBtnUi(mode) {\n");
-        js.append("        dspBtn.classList.toggle('active', mode > 0);\n");
-        js.append("        dspBtn.classList.toggle('nr-med', mode === 2);\n");
-        js.append("        dspBtn.classList.toggle('nr-max', mode === 3);\n");
-        js.append("        dspBtn.innerText = dspLabels[mode] || 'DSP: OFF';\n");
+        js.append("        var nrLvl = mode >> 1;\n");
+        js.append("        [dspBtn, liteDspBtn].forEach(function(b) {\n");
+        js.append("          if (!b) return;\n");
+        js.append("          b.classList.toggle('active', mode > 0);\n");
+        js.append("          b.classList.toggle('nr-med', nrLvl === 1);\n");
+        js.append("          b.classList.toggle('nr-max', nrLvl === 2);\n");
+        js.append("          b.innerText = dspLabels[mode] || 'DSP: OFF';\n");
+        js.append("        });\n");
         js.append("      }\n");
         js.append("      window.__applyScannerDspState = function(modeOrBool, showHudMsg) {\n");
         js.append("        var m = (typeof modeOrBool === 'boolean') ? (modeOrBool ? 1 : 0) : (parseInt(modeOrBool, 10) || 0);\n");
-        js.append("        m = Math.max(0, Math.min(3, m));\n");
+        js.append("        m = Math.max(0, Math.min(5, m));\n");
         js.append("        window.__scannerDspMode = m;\n");
         js.append("        window.__scannerDspOn = m > 0;\n");
-        js.append("        if (m > 0) window.__lastActiveDspMode = m;\n");
         js.append("        localStorage.setItem('proscan_scanner_dsp_mode_v1', String(m));\n");
         js.append("        localStorage.setItem('proscan_scanner_dsp_v1', String(m > 0));\n");
         js.append("        if (window.AndroidApp && window.AndroidApp.setScannerDspModePref) window.AndroidApp.setScannerDspModePref(m);\n");
@@ -5096,32 +5112,39 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        syncDspBtnUi(m);\n");
         js.append("        window.__applyScannerDspRouting();\n");
         js.append("        if (showHudMsg && typeof showDisplayHud === 'function') {\n");
-        js.append("          showDisplayHud(dspHudLabels[m] || 'DSP: OFF', 1400);\n");
+        js.append("          showDisplayHud(dspHudLabels[m] || 'EQ: OFF | NR: OFF', 1500);\n");
         js.append("        }\n");
         js.append("        if (window.__scheduleSaveLastLook) window.__scheduleSaveLastLook();\n");
         js.append("      };\n");
         js.append("      syncDspBtnUi(window.__scannerDspMode);\n");
-        js.append("      var dspHoldT = null, dspLongFired = false;\n");
-        js.append("      dspBtn.addEventListener('pointerdown', function(ev) {\n");
-        js.append("        if (ev.type === 'mousedown' && ev.button !== 0) return;\n");
-        js.append("        clearTimeout(dspHoldT); dspLongFired = false;\n");
-        js.append("        dspHoldT = setTimeout(function() {\n");
-        js.append("          dspHoldT = null; dspLongFired = true;\n");
-        js.append("          if (navigator.vibrate) navigator.vibrate(35);\n");
-        js.append("          var nxt = (window.__scannerDspMode > 0) ? 0 : (window.__lastActiveDspMode || 2);\n");
-        js.append("          window.__applyScannerDspState(nxt, true);\n");
-        js.append("        }, 500);\n");
-        js.append("      });\n");
-        js.append("      dspBtn.addEventListener('pointerup', function() {\n");
-        js.append("        var wasTap = dspHoldT !== null; clearTimeout(dspHoldT); dspHoldT = null;\n");
-        js.append("        if (wasTap && !dspLongFired) {\n");
-        js.append("          if (navigator.vibrate) navigator.vibrate(20);\n");
-        js.append("          window.__applyScannerDspState((window.__scannerDspMode + 1) % 4, true);\n");
-        js.append("        }\n");
-        js.append("      });\n");
-        js.append("      dspBtn.addEventListener('pointerleave', function() { clearTimeout(dspHoldT); dspHoldT = null; });\n");
-        js.append("      dspBtn.addEventListener('pointercancel', function() { clearTimeout(dspHoldT); dspHoldT = null; });\n");
-        js.append("      dspBtn.addEventListener('contextmenu', function(e) { e.preventDefault(); });\n");
+        js.append("      function bindDspBtnEvents(btnEl) {\n");
+        js.append("        if (!btnEl || btnEl.__dspEventsBound) return;\n");
+        js.append("        btnEl.__dspEventsBound = true;\n");
+        js.append("        var hT = null, longF = false;\n");
+        js.append("        btnEl.addEventListener('pointerdown', function(ev) {\n");
+        js.append("          if (ev.type === 'mousedown' && ev.button !== 0) return;\n");
+        js.append("          clearTimeout(hT); longF = false;\n");
+        js.append("          hT = setTimeout(function() {\n");
+        js.append("            hT = null; longF = true;\n");
+        js.append("            if (navigator.vibrate) navigator.vibrate(35);\n");
+        js.append("            var cur = window.__scannerDspMode || 0;\n");
+        js.append("            var nxtNr = ((cur >> 1) + 1) % 3;\n");
+        js.append("            window.__applyScannerDspState((nxtNr << 1) | (cur & 1), true);\n");
+        js.append("          }, 500);\n");
+        js.append("        });\n");
+        js.append("        btnEl.addEventListener('pointerup', function() {\n");
+        js.append("          var wasTap = hT !== null; clearTimeout(hT); hT = null;\n");
+        js.append("          if (wasTap && !longF) {\n");
+        js.append("            if (navigator.vibrate) navigator.vibrate(20);\n");
+        js.append("            window.__applyScannerDspState((window.__scannerDspMode || 0) ^ 1, true);\n");
+        js.append("          }\n");
+        js.append("        });\n");
+        js.append("        btnEl.addEventListener('pointerleave', function() { clearTimeout(hT); hT = null; });\n");
+        js.append("        btnEl.addEventListener('pointercancel', function() { clearTimeout(hT); hT = null; });\n");
+        js.append("        btnEl.addEventListener('contextmenu', function(e) { e.preventDefault(); });\n");
+        js.append("      }\n");
+        js.append("      bindDspBtnEvents(dspBtn);\n");
+        js.append("      bindDspBtnEvents(liteDspBtn);\n");
         js.append("      rowParent.appendChild(dspBtn);\n");
         js.append("    }\n");
 
