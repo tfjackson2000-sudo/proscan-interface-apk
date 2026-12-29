@@ -6768,10 +6768,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         final int origNrPct = (origNrLvl > 0) ? Math.max(0, Math.min(100, prefs != null ? prefs.getInt("nr_strength_pct", origNrLvl == 2 ? 100 : 55) : 55)) : 0;
         final String origBanksCsv = prefs != null ? prefs.getString("dsp_nr_banks_csv", DEFAULT_DSP_NR_BANKS_CSV) : DEFAULT_DSP_NR_BANKS_CSV;
         final int origTtsVol = Math.max(10, Math.min(100, prefs != null ? prefs.getInt("tts_volume_pct", 55) : 55));
+        final int origRadioVol = Math.max(0, Math.min(100, PriorityRadioEngine.getRadioVolumePct(prefs)));
 
         final int[] curEqPct = new int[]{origEqPct};
         final int[] curNrPct = new int[]{origNrPct};
         final int[] curTtsVol = new int[]{origTtsVol};
+        final int[] curRadioVol = new int[]{origRadioVol};
         final java.util.Set<String> enabledBanks = new java.util.LinkedHashSet<>();
         for (String tok : origBanksCsv.split(",")) {
             String t = tok.trim();
@@ -6914,7 +6916,34 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         updateBankChips.run();
 
-        // --- 4. TTS VOLUME SLIDER ---
+        // --- 4. BROADCAST RADIO VOLUME SLIDER ---
+        final TextView radVolLbl = new TextView(host);
+        radVolLbl.setText("BROADCAST RADIO VOLUME: " + (curRadioVol[0] > 0 ? (curRadioVol[0] + "%") : "MUTE"));
+        radVolLbl.setTextColor(pal[8]);
+        radVolLbl.setTextSize(10.5f);
+        radVolLbl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        body.addView(radVolLbl);
+
+        SeekBar radVolSeek = new SeekBar(host);
+        radVolSeek.setMax(100);
+        radVolSeek.setProgress(curRadioVol[0]);
+        radVolSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                curRadioVol[0] = progress;
+                radVolLbl.setText("BROADCAST RADIO VOLUME: " + (progress > 0 ? (progress + "%") : "MUTE"));
+                if (fromUser) {
+                    PriorityRadioEngine.setRadioVolumePct(prefs, progress);
+                    PlayerActivity.syncRadioVolumeStatic(progress);
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        LinearLayout.LayoutParams skLpRad = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        skLpRad.bottomMargin = (int) (7 * d);
+        body.addView(radVolSeek, skLpRad);
+
+        // --- 5. TTS VOLUME SLIDER ---
         final TextView volLbl = new TextView(host);
         volLbl.setText("TTS VOICE VOLUME: " + curTtsVol[0] + "%");
         volLbl.setTextColor(pal[8]);
@@ -7111,6 +7140,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             int nrLvl = (curNrPct[0] <= 0) ? 0 : (curNrPct[0] >= 75 ? 2 : 1);
             int mode = (nrLvl << 1) | (curEqPct[0] > 0 ? 1 : 0);
             if (prefs != null) {
+                PriorityRadioEngine.setRadioVolumePct(prefs, curRadioVol[0]);
+                PlayerActivity.syncRadioVolumeStatic(curRadioVol[0]);
                 prefs.edit()
                         .putString("tts_voice_name", selectedVoiceName[0])
                         .putFloat("tts_speech_rate", selectedRate[0])
@@ -7150,6 +7181,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (!savedChoice[0]) {
                 applySavedTtsVoiceToEngine(tts, prefs);
                 syncAudioSlidersToWebView(origEqPct, origNrPct, origBanksCsv, false);
+                PriorityRadioEngine.setRadioVolumePct(prefs, origRadioVol);
+                PlayerActivity.syncRadioVolumeStatic(origRadioVol);
             }
         });
 

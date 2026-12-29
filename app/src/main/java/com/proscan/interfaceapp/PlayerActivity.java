@@ -104,6 +104,20 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         }
     }
 
+    public static void syncRadioVolumeStatic(final int pct) {
+        final PlayerActivity inst = sActivePlayerInstance;
+        if (inst == null) return;
+        final int cPct = Math.max(0, Math.min(100, pct));
+        inst.mainHandler.post(() -> {
+            if (inst.playerWeb != null) {
+                inst.playerWeb.evaluateJavascript(
+                        "try{window.__radioVolPct=" + cPct + ";if(window.__webRadioAudio)window.__webRadioAudio.volume=" + (cPct / 100.0) + ";if(window.__isBroadcastRadioMode){var sk=document.getElementById('seek-slider');if(sk)sk.value=" + cPct + ";var tt=document.getElementById('time-tot');if(tt)tt.innerText='" + cPct + "%';}}catch(e){}",
+                        null
+                );
+            }
+        });
+    }
+
     public static void applyLiveAudioSlidersStatic(final int eqPct, final int nrPct) {
         final PlayerActivity inst = sActivePlayerInstance;
         if (inst == null) return;
