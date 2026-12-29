@@ -3563,9 +3563,9 @@ public class PlayerActivity extends Activity implements SensorEventListener {
     }
 
     private final class ArchiveDspAudioTrack {
-        private static final int N = 256;
-        private static final int H = 128;
-        private static final int BINS = 129;
+        private static final int N = 512;
+        private static final int H = 256;
+        private static final int BINS = 257;
 
         private final float[] pcm;
         private final int sampleRate;
@@ -3601,7 +3601,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
 
         void start() {
             int minBuf = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            int bufBytes = Math.max(minBuf * 2, 4096);
+            int bufBytes = Math.max(minBuf * 2, 8192);
             if (Build.VERSION.SDK_INT >= 21) {
                 AudioAttributes attrs = new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -3623,7 +3623,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
 
         private void runLoop() {
             int[] rev = new int[N];
-            for (int i = 0; i < N; i++) { int r = 0, x = i; for (int b = 0; b < 8; b++) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }
+            for (int i = 0; i < N; i++) { int r = 0, x = i; for (int b = 0; b < 9; b++) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }
             float[] twR = new float[H], twI = new float[H], win = new float[N];
             for (int k = 0; k < H; k++) { double ang = -2.0 * Math.PI * k / N; twR[k] = (float) Math.cos(ang); twI[k] = (float) Math.sin(ang); }
             for (int i = 0; i < N; i++) win[i] = (float) Math.sin(Math.PI * (i + 0.5) / N);
@@ -3633,8 +3633,9 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             float[] noiseP = new float[BINS], prevOutP = new float[BINS];
             float[] gainArr = new float[BINS], smGain = new float[BINS];
             for (int i = 0; i < BINS; i++) { noiseP[i] = 1e-5f; smGain[i] = 1f; }
-            int silentF = 10, learnF = 5;
+            int silentF = 99, learnF = 6, xfadeOn = 0;
             boolean prevNrOn = false;
+            float slewEnv = 0.02f, prevSmp = 0f, vadEnv = 0f;
 
             // Biquad states: High-Pass, Low-Pass, Peaking
             float hpX1 = 0, hpX2 = 0, hpY1 = 0, hpY2 = 0;
@@ -3650,7 +3651,9 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             float[] hopOut = new float[H];
             short[] pcmShorts = new short[H];
             int vLo = Math.max(1, (int) Math.floor(300.0 * N / sampleRate));
-            int vHi = Math.min(BINS - 2, (int) Math.ceil(3600.0 * N / sampleRate));
+            int vHi = Math.min(BINS - 2, (int) Math.ceil(3300.0 * N / sampleRate));
+            int silThresh = Math.max(18, (int) Math.round(0.35 * sampleRate / H));
+            float vadRel = (float) Math.exp(-H / (0.14 * sampleRate));
             boolean completedNaturally = false;
 
             try {
@@ -3721,64 +3724,97 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                         }
                     }
 
-                    // Stage 2: Spectral Wiener NR (exact same algorithm as live scanner)
+                    // Stage 2: Spectral Wiener NR v2 (512-pt FFT + Impulse Blanker + Anti-Warble Smoothing)
                     if (nrPct <= 0) {
                         System.arraycopy(hopIn, 0, hopOut, 0, H);
+                        if (prevNrOn) {
+                            int xf = Math.min(64, H);
+                            for (int i = 0; i < xf; i++) { float a = i / (float) xf; hopOut[i] = outOv[i] * (1f - a) + hopIn[i] * a; }
+                            for (int i = 0; i < H; i++) outOv[i] = 0f;
+                        }
                         System.arraycopy(inBuf, H, inBuf, 0, H);
                         System.arraycopy(hopIn, 0, inBuf, H, H);
+                        prevSmp = hopIn[H - 1];
                         prevNrOn = false;
-                        silentF = 10;
+                        silentF = 99;
+                        vadEnv = 0f;
                     } else {
-                        if (!prevNrOn) { learnF = 5; for (int i = 0; i < H; i++) outOv[i] = 0f; }
+                        if (!prevNrOn) { learnF = 6; for (int i = 0; i < H; i++) outOv[i] = 0f; xfadeOn = 64; vadEnv = 0f; }
                         prevNrOn = true;
                         double s = Math.max(0.05, Math.min(1.0, nrPct / 100.0));
-                        float overSub = (float) (0.9 + 2.3 * s);
-                        float gFloor = (float) (0.28 * Math.pow(0.14, s));
-                        float alpha = (float) (0.90 + 0.055 * s);
-                        float gateFloor = (float) (0.52 - 0.40 * s);
+                        float overSub = (float) (0.8 + 1.8 * s);
+                        float gFloor = (float) (0.22 * Math.pow(0.14, s));
+                        float alpha = (float) (0.96 + 0.025 * s);
+                        float gateFloor = (float) (0.45 - 0.35 * s);
 
                         System.arraycopy(inBuf, H, inBuf, 0, H);
-                        System.arraycopy(hopIn, 0, inBuf, H, H);
+                        for (int i = 0; i < H; i++) {
+                            float smp = hopIn[i];
+                            float diff = Math.abs(smp - prevSmp);
+                            if (diff < slewEnv * 3.0f) slewEnv = 0.992f * slewEnv + 0.008f * diff;
+                            float thr = Math.max(0.05f, slewEnv * 3.2f);
+                            if (diff > thr) {
+                                float lim = Math.min(diff * 0.25f, slewEnv * 2.2f);
+                                smp = prevSmp + (smp > prevSmp ? lim : -lim);
+                            }
+                            inBuf[H + i] = smp;
+                            prevSmp = smp;
+                        }
                         float fp = 0f;
                         for (int i = 0; i < N; i++) fp += inBuf[i] * inBuf[i];
                         fp /= N;
                         if (fp < 1e-8f) {
                             silentF++;
+                            vadEnv *= vadRel;
                             for (int i = 0; i < H; i++) { hopOut[i] = outOv[i]; outOv[i] = 0f; }
                         } else {
-                            if (silentF >= 8) learnF = 5;
+                            if (silentF >= silThresh) learnF = 6;
                             silentF = 0;
                             for (int i = 0; i < N; i++) { re[i] = inBuf[i] * win[i]; im[i] = 0f; }
-                            fft256(re, im, rev, twR, twI, false);
-                            float peakSnr = 0f;
+                            fft512(re, im, rev, twR, twI, false);
+                            float t1 = 0f, t2 = 0f, t3 = 0f, t4 = 0f;
                             for (int k = 0; k < BINS; k++) {
                                 float P = re[k] * re[k] + im[k] * im[k];
-                                if (learnF > 0) noiseP[k] = (learnF == 5) ? P : (0.6f * noiseP[k] + 0.4f * P);
-                                else if (P < noiseP[k]) noiseP[k] = 0.88f * noiseP[k] + 0.12f * P;
-                                else if (P < 2.2f * noiseP[k]) noiseP[k] = 0.994f * noiseP[k] + 0.006f * P;
-                                else noiseP[k] = 0.9992f * noiseP[k] + 0.0008f * P;
-                                float np = noiseP[k] * 1.65f + 1e-10f;
+                                if (learnF > 0) noiseP[k] = (learnF == 6) ? P : (0.7f * noiseP[k] + 0.3f * P);
+                                else if (P < noiseP[k]) noiseP[k] = 0.92f * noiseP[k] + 0.08f * P;
+                                else if (P < 1.9f * noiseP[k]) noiseP[k] = 0.995f * noiseP[k] + 0.005f * P;
+                                else noiseP[k] = 0.9996f * noiseP[k] + 0.0004f * P;
+                                float np = noiseP[k] * 1.55f + 1e-10f;
                                 float postSnr = P / np;
-                                if (k >= vLo && k <= vHi && postSnr > peakSnr) peakSnr = postSnr;
+                                if (k >= vLo && k <= vHi) {
+                                    if (postSnr > t1) { t4 = t3; t3 = t2; t2 = t1; t1 = postSnr; }
+                                    else if (postSnr > t2) { t4 = t3; t3 = t2; t2 = postSnr; }
+                                    else if (postSnr > t3) { t4 = t3; t3 = postSnr; }
+                                    else if (postSnr > t4) { t4 = postSnr; }
+                                }
                                 float priorSnr = alpha * (prevOutP[k] / np) + (1f - alpha) * Math.max(0f, postSnr - 1f);
                                 float g = priorSnr / (priorSnr + overSub);
                                 if (g < gFloor) g = gFloor; else if (g > 1f) g = 1f;
                                 gainArr[k] = g;
                             }
                             if (learnF > 0) learnF--;
-                            float vadScale = (peakSnr < 4.2f) ? (gateFloor + (1f - gateFloor) * Math.max(0f, (peakSnr - 2.0f) / 2.2f)) : 1f;
+                            float top4Snr = 0.25f * (t1 + t2 + t3 + t4);
+                            float vadTarget = Math.max(0f, Math.min(1f, (top4Snr - 2.3f) / 2.5f));
+                            vadEnv = (vadTarget > vadEnv) ? (0.55f * vadEnv + 0.45f * vadTarget) : (vadRel * vadEnv + (1f - vadRel) * vadTarget);
+                            float vadScale = gateFloor + (1f - gateFloor) * vadEnv;
                             for (int k = 0; k < BINS; k++) {
-                                float gf = (k > 0 && k < BINS - 1) ? (0.2f * gainArr[k - 1] + 0.6f * gainArr[k] + 0.2f * gainArr[k + 1]) : gainArr[k];
-                                float sg = 0.48f * smGain[k] + 0.52f * (gf * vadScale);
-                                if (sg < gFloor) sg = gFloor; else if (sg > 1f) sg = 1f;
+                                float gf;
+                                if (k >= 2 && k < BINS - 2) gf = 0.10f * gainArr[k - 2] + 0.20f * gainArr[k - 1] + 0.40f * gainArr[k] + 0.20f * gainArr[k + 1] + 0.10f * gainArr[k + 2];
+                                else if (k == 1 || k == BINS - 2) gf = 0.25f * gainArr[k - 1] + 0.50f * gainArr[k] + 0.25f * gainArr[k + 1];
+                                else gf = gainArr[k];
+                                float tg = gf * vadScale;
+                                if (tg < gFloor) tg = gFloor; else if (tg > 1f) tg = 1f;
+                                float sg = (tg > smGain[k]) ? (0.55f * smGain[k] + 0.45f * tg) : (0.85f * smGain[k] + 0.15f * tg);
                                 smGain[k] = sg;
                                 re[k] *= sg; im[k] *= sg;
                                 prevOutP[k] = re[k] * re[k] + im[k] * im[k];
                                 if (k > 0 && k < H) { re[N - k] = re[k]; im[N - k] = -im[k]; }
                             }
-                            fft256(re, im, rev, twR, twI, true);
+                            fft512(re, im, rev, twR, twI, true);
                             for (int i = 0; i < H; i++) {
-                                hopOut[i] = outOv[i] + re[i] * win[i];
+                                float smpOut = outOv[i] + re[i] * win[i];
+                                if (xfadeOn > 0) { float w = (64 - xfadeOn) / 64f; smpOut = hopIn[i] * (1f - w) + smpOut * w; xfadeOn--; }
+                                hopOut[i] = smpOut;
                                 outOv[i] = re[H + i] * win[H + i];
                             }
                         }
@@ -3822,7 +3858,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             }
         }
 
-        private void fft256(float[] re, float[] im, int[] rev, float[] twR, float[] twI, boolean inv) {
+        private void fft512(float[] re, float[] im, int[] rev, float[] twR, float[] twI, boolean inv) {
             for (int i = 0; i < N; i++) {
                 int j = rev[i];
                 if (j > i) { float t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
