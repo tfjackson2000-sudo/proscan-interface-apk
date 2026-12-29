@@ -128,6 +128,10 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         inst.archiveEqPct = cEq;
         inst.archiveNrPct = cNr;
         inst.archiveDspMode = mode;
+        if (mode > 0) {
+            inst.lastActiveArchiveDspMode = mode;
+            if (inst.prefs != null) inst.prefs.edit().putInt("archive_last_active_dsp_mode", mode).apply();
+        }
         inst.clarityFilterEnabled = mode > 0;
         inst.mainHandler.post(() -> {
             if (inst.playerWeb != null) {
@@ -173,6 +177,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
     private volatile long lastStreamTapUpdateMs = 0L;
     private volatile boolean clarityFilterEnabled = false;
     private volatile int archiveDspMode = 0;
+    private volatile int lastActiveArchiveDspMode = 0;
     private volatile int archiveEqPct = 75;
     private volatile int archiveNrPct = 55;
     private boolean isFetchingDrive = false;
@@ -698,6 +703,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                 : (clarityFilterEnabled ? 1 : 0);
         archiveEqPct = Math.max(0, Math.min(100, prefs.getInt("dsp_eq_pct", 75)));
         archiveNrPct = Math.max(0, Math.min(100, prefs.getInt("nr_strength_pct", 55)));
+        lastActiveArchiveDspMode = Math.max(0, Math.min(5, prefs.getInt("archive_last_active_dsp_mode", archiveDspMode)));
 
         MainActivity.PriorityRadioEngine.setStationChangeListener((url, name, playing, reason) -> {
             isLiveRadioStream = playing;
@@ -2113,10 +2119,10 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      var eqOn = ((m & 1) === 1) && ((parseInt(eqPct, 10) || 0) > 0);\n");
         js.append("      var nrLvl = m >> 1;\n");
         js.append("      var nP = (nrLvl > 0) ? Math.max(0, Math.min(100, parseInt(nrPct, 10) || 0)) : 0;\n");
-        js.append("      if (nrLvl === 2 && nP < 85) nP = 100;\n");
+        js.append("      if (nrLvl > 0 && nP === 0) nP = (nrLvl === 2 ? 100 : 55);\n");
         js.append("      var lbl = 'DSP: OFF';\n");
         js.append("      if (eqOn && nP > 0) lbl = 'EQ+NR ' + nP;\n");
-        js.append("      else if (nP > 0) lbl = (nP >= 95 ? 'NR: MAX' : (nP === 55 ? 'NR: MED' : ('NR: ' + nP + '%')));\n");
+        js.append("      else if (nP > 0) lbl = (nP >= 100 ? 'NR: MAX' : ('NR: ' + nP + '%'));\n");
         js.append("      else if (eqOn) lbl = 'DSP: EQ';\n");
         js.append("      dspBtn.classList.toggle('active', eqOn || nP > 0);\n");
         js.append("      dspBtn.classList.toggle('nr-med', nP > 0 && nP < 75);\n");
@@ -2127,12 +2133,12 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      var stParts = String(window.PlayerBridge.getArchiveDspStateCsv()).split(',');\n");
         js.append("      window.__syncArchiveDspBtn(stParts[0], stParts[1], stParts[2]);\n");
         js.append("    } else { dspBtn.innerText = 'DSP: OFF'; }\n");
-        js.append("    var aDspT = null, aDspLong = false;\n");
+        js.append("    var aDspT = null, aDspTapT = null, aDspLong = false;\n");
         js.append("    dspBtn.addEventListener('pointerdown', function(ev) {\n");
         js.append("      if (ev.type === 'mousedown' && ev.button !== 0) return;\n");
         js.append("      clearTimeout(aDspT); aDspLong = false;\n");
         js.append("      aDspT = setTimeout(function() {\n");
-        js.append("        aDspT = null; aDspLong = true;\n");
+        js.append("        aDspT = null; aDspLong = true; clearTimeout(aDspTapT); aDspTapT = null;\n");
         js.append("        if (navigator.vibrate) navigator.vibrate(35);\n");
         js.append("        if (window.PlayerBridge && window.PlayerBridge.openAudioSlidersMenu) window.PlayerBridge.openAudioSlidersMenu();\n");
         js.append("      }, 500);\n");
@@ -2140,10 +2146,22 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("    dspBtn.addEventListener('pointerup', function() {\n");
         js.append("      var wasTap = aDspT !== null; clearTimeout(aDspT); aDspT = null;\n");
         js.append("      if (wasTap && !aDspLong) {\n");
-        js.append("        if (navigator.vibrate) navigator.vibrate(25);\n");
-        js.append("        if (window.PlayerBridge && window.PlayerBridge.cycleArchiveDspMode) {\n");
-        js.append("          var p2 = String(window.PlayerBridge.cycleArchiveDspMode()).split(',');\n");
-        js.append("          window.__syncArchiveDspBtn(p2[0], p2[1], p2[2]);\n");
+        js.append("        if (aDspTapT !== null) {\n");
+        js.append("          clearTimeout(aDspTapT); aDspTapT = null;\n");
+        js.append("          if (navigator.vibrate) navigator.vibrate([18, 45, 18]);\n");
+        js.append("          if (window.PlayerBridge && window.PlayerBridge.toggleArchiveDspAllOffRestore) {\n");
+        js.append("            var pD = String(window.PlayerBridge.toggleArchiveDspAllOffRestore()).split(',');\n");
+        js.append("            window.__syncArchiveDspBtn(pD[0], pD[1], pD[2]);\n");
+        js.append("          }\n");
+        js.append("        } else {\n");
+        js.append("          aDspTapT = setTimeout(function() {\n");
+        js.append("            aDspTapT = null;\n");
+        js.append("            if (navigator.vibrate) navigator.vibrate(25);\n");
+        js.append("            if (window.PlayerBridge && window.PlayerBridge.cycleArchiveDspMode) {\n");
+        js.append("              var p2 = String(window.PlayerBridge.cycleArchiveDspMode()).split(',');\n");
+        js.append("              window.__syncArchiveDspBtn(p2[0], p2[1], p2[2]);\n");
+        js.append("            }\n");
+        js.append("          }, 260);\n");
         js.append("        }\n");
         js.append("      }\n");
         js.append("    });\n");
@@ -3663,7 +3681,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                     int eqPct = ((m & 1) == 1) ? Math.max(0, Math.min(100, archiveEqPct)) : 0;
                     int nrLvl = m >> 1;
                     int nrPct = (nrLvl > 0) ? Math.max(0, Math.min(100, archiveNrPct)) : 0;
-                    if (nrLvl == 2 && nrPct < 85) nrPct = 100;
+                    if (nrLvl > 0 && nrPct == 0) nrPct = (nrLvl == 2 ? 100 : 55);
 
                     if (eqPct != lastEqPct) {
                         lastEqPct = eqPct;
@@ -4329,15 +4347,56 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             if ((nxt & 1) == 1 && archiveEqPct == 0) archiveEqPct = 75;
             if ((nxt >> 1) > 0 && archiveNrPct == 0) archiveNrPct = (nrOnLvl == 2 ? 100 : 55);
             archiveDspMode = nxt;
+            if (nxt > 0) lastActiveArchiveDspMode = nxt;
+            clarityFilterEnabled = nxt > 0;
+            SharedPreferences.Editor ed = prefs.edit()
+                    .putInt("archive_dsp_mode", nxt)
+                    .putBoolean("clarity_filter_on", clarityFilterEnabled)
+                    .putInt("dsp_eq_pct", archiveEqPct)
+                    .putInt("nr_strength_pct", archiveNrPct);
+            if (nxt > 0) ed.putInt("archive_last_active_dsp_mode", nxt);
+            ed.apply();
+            final String msg = "EQ: " + (((nxt & 1) == 1) ? (archiveEqPct + "%") : "OFF")
+                    + " | NR: " + (((nxt >> 1) > 0) ? (archiveNrPct + "%") : "OFF");
+            mainHandler.post(() -> {
+                if (speechEqualizer != null) {
+                    try {
+                        speechEqualizer.setEnabled(clarityFilterEnabled);
+                        if (clarityFilterEnabled) configureSpeechBands(speechEqualizer);
+                    } catch (Exception ignored) {}
+                }
+                Toast.makeText(PlayerActivity.this, msg, Toast.LENGTH_SHORT).show();
+            });
+            return archiveDspMode + "," + archiveEqPct + "," + archiveNrPct;
+        }
+
+        @JavascriptInterface
+        public String toggleArchiveDspAllOffRestore() {
+            int nxt;
+            final String msg;
+            if (archiveDspMode > 0) {
+                lastActiveArchiveDspMode = archiveDspMode;
+                nxt = 0;
+                msg = "DSP & NR: ALL OFF (2x tap to restore)";
+            } else {
+                int nrLvlF = (archiveNrPct <= 0) ? 0 : (archiveNrPct >= 75 ? 2 : 1);
+                int fallback = (nrLvlF << 1) | (archiveEqPct > 0 ? 1 : 0);
+                if (fallback == 0) fallback = 1;
+                nxt = (lastActiveArchiveDspMode > 0) ? lastActiveArchiveDspMode : fallback;
+                if ((nxt & 1) == 1 && archiveEqPct == 0) archiveEqPct = 75;
+                if ((nxt >> 1) > 0 && archiveNrPct == 0) archiveNrPct = ((nxt >> 1) == 2 ? 100 : 55);
+                msg = "RESTORED — EQ: " + (((nxt & 1) == 1) ? (archiveEqPct + "%") : "OFF")
+                        + " | NR: " + (((nxt >> 1) > 0) ? (archiveNrPct + "%") : "OFF");
+            }
+            archiveDspMode = nxt;
             clarityFilterEnabled = nxt > 0;
             prefs.edit()
                     .putInt("archive_dsp_mode", nxt)
+                    .putInt("archive_last_active_dsp_mode", lastActiveArchiveDspMode)
                     .putBoolean("clarity_filter_on", clarityFilterEnabled)
                     .putInt("dsp_eq_pct", archiveEqPct)
                     .putInt("nr_strength_pct", archiveNrPct)
                     .apply();
-            final String msg = "EQ: " + (((nxt & 1) == 1) ? (archiveEqPct + "%") : "OFF")
-                    + " | NR: " + (((nxt >> 1) > 0) ? (archiveNrPct + "%") : "OFF");
             mainHandler.post(() -> {
                 if (speechEqualizer != null) {
                     try {
