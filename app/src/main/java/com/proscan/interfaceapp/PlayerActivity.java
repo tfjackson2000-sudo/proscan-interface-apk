@@ -3635,7 +3635,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             for (int i = 0; i < BINS; i++) { noiseP[i] = 1e-5f; smGain[i] = 1f; }
             int silentF = 99, learnF = 6, xfadeOn = 0;
             boolean prevNrOn = false;
-            float slewEnv = 0.02f, prevSmp = 0f, vadEnv = 0f;
+            float devEnv = 0.01f, prevP1 = 0f, prevP2 = 0f, vadEnv = 0f;
 
             // Biquad states: High-Pass, Low-Pass, Peaking
             float hpX1 = 0, hpX2 = 0, hpY1 = 0, hpY2 = 0;
@@ -3652,6 +3652,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
             short[] pcmShorts = new short[H];
             int vLo = Math.max(1, (int) Math.floor(300.0 * N / sampleRate));
             int vHi = Math.min(BINS - 2, (int) Math.ceil(3300.0 * N / sampleRate));
+            int hfCutBin = Math.min(BINS - 1, (int) Math.floor(3400.0 * N / sampleRate));
             int silThresh = Math.max(18, (int) Math.round(0.35 * sampleRate / H));
             float vadRel = (float) Math.exp(-H / (0.14 * sampleRate));
             boolean completedNaturally = false;
@@ -3724,7 +3725,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                         }
                     }
 
-                    // Stage 2: Spectral Wiener NR v2 (512-pt FFT + Impulse Blanker + Anti-Warble Smoothing)
+                    // Stage 2: Spectral Wiener NR v2.1 (512-pt FFT + 3-pt Spike Blanker + Smooth MMSE Voice Curve)
                     if (nrPct <= 0) {
                         System.arraycopy(hopIn, 0, hopOut, 0, H);
                         if (prevNrOn) {
@@ -3734,7 +3735,8 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                         }
                         System.arraycopy(inBuf, H, inBuf, 0, H);
                         System.arraycopy(hopIn, 0, inBuf, H, H);
-                        prevSmp = hopIn[H - 1];
+                        prevP2 = hopIn[H - 2];
+                        prevP1 = hopIn[H - 1];
                         prevNrOn = false;
                         silentF = 99;
                         vadEnv = 0f;
@@ -3742,23 +3744,22 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                         if (!prevNrOn) { learnF = 6; for (int i = 0; i < H; i++) outOv[i] = 0f; xfadeOn = 64; vadEnv = 0f; }
                         prevNrOn = true;
                         double s = Math.max(0.05, Math.min(1.0, nrPct / 100.0));
-                        float overSub = (float) (0.8 + 1.8 * s);
-                        float gFloor = (float) (0.22 * Math.pow(0.14, s));
-                        float alpha = (float) (0.96 + 0.025 * s);
-                        float gateFloor = (float) (0.45 - 0.35 * s);
+                        float overSub = (float) (0.70 + 1.55 * s);
+                        float gFloor = (float) (0.20 * Math.pow(0.14, s));
+                        float alpha = (float) (0.94 + 0.03 * s);
+                        float gateFloor = (float) (0.40 - 0.32 * s);
+                        float hfScale = (float) (1.0 - 0.65 * s);
 
                         System.arraycopy(inBuf, H, inBuf, 0, H);
                         for (int i = 0; i < H; i++) {
-                            float smp = hopIn[i];
-                            float diff = Math.abs(smp - prevSmp);
-                            if (diff < slewEnv * 3.0f) slewEnv = 0.992f * slewEnv + 0.008f * diff;
-                            float thr = Math.max(0.05f, slewEnv * 3.2f);
-                            if (diff > thr) {
-                                float lim = Math.min(diff * 0.25f, slewEnv * 2.2f);
-                                smp = prevSmp + (smp > prevSmp ? lim : -lim);
-                            }
-                            inBuf[H + i] = smp;
-                            prevSmp = smp;
+                            float curS = hopIn[i];
+                            float mid = 0.5f * (prevP2 + curS);
+                            float dev = Math.abs(prevP1 - mid);
+                            if (dev < devEnv * 4.0f) devEnv = 0.992f * devEnv + 0.008f * dev;
+                            float res = ((prevP1 - prevP2) * (prevP1 - curS) > 0f && dev > Math.max(0.14f, devEnv * 6.5f)) ? mid : prevP1;
+                            inBuf[H + i] = res;
+                            prevP2 = res;
+                            prevP1 = curS;
                         }
                         float fp = 0f;
                         for (int i = 0; i < N; i++) fp += inBuf[i] * inBuf[i];
@@ -3779,7 +3780,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                                 else if (P < noiseP[k]) noiseP[k] = 0.92f * noiseP[k] + 0.08f * P;
                                 else if (P < 1.9f * noiseP[k]) noiseP[k] = 0.995f * noiseP[k] + 0.005f * P;
                                 else noiseP[k] = 0.9996f * noiseP[k] + 0.0004f * P;
-                                float np = noiseP[k] * 1.55f + 1e-10f;
+                                float np = noiseP[k] * 1.50f + 1e-10f;
                                 float postSnr = P / np;
                                 if (k >= vLo && k <= vHi) {
                                     if (postSnr > t1) { t4 = t3; t3 = t2; t2 = t1; t1 = postSnr; }
@@ -3788,13 +3789,16 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                                     else if (postSnr > t4) { t4 = postSnr; }
                                 }
                                 float priorSnr = alpha * (prevOutP[k] / np) + (1f - alpha) * Math.max(0f, postSnr - 1f);
-                                float g = priorSnr / (priorSnr + overSub);
-                                if (g < gFloor) g = gFloor; else if (g > 1f) g = 1f;
+                                float gw = priorSnr / (priorSnr + overSub);
+                                float g = (float) Math.pow(gw > 0f ? gw : 0f, 0.78);
+                                if (k >= hfCutBin) g *= hfScale;
+                                float gfMin = (k >= hfCutBin) ? (gFloor * 0.65f) : gFloor;
+                                if (g < gfMin) g = gfMin; else if (g > 1f) g = 1f;
                                 gainArr[k] = g;
                             }
                             if (learnF > 0) learnF--;
                             float top4Snr = 0.25f * (t1 + t2 + t3 + t4);
-                            float vadTarget = Math.max(0f, Math.min(1f, (top4Snr - 2.3f) / 2.5f));
+                            float vadTarget = Math.max(0f, Math.min(1f, (top4Snr - 2.1f) / 2.4f));
                             vadEnv = (vadTarget > vadEnv) ? (0.55f * vadEnv + 0.45f * vadTarget) : (vadRel * vadEnv + (1f - vadRel) * vadTarget);
                             float vadScale = gateFloor + (1f - gateFloor) * vadEnv;
                             for (int k = 0; k < BINS; k++) {
@@ -3803,7 +3807,8 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                                 else if (k == 1 || k == BINS - 2) gf = 0.25f * gainArr[k - 1] + 0.50f * gainArr[k] + 0.25f * gainArr[k + 1];
                                 else gf = gainArr[k];
                                 float tg = gf * vadScale;
-                                if (tg < gFloor) tg = gFloor; else if (tg > 1f) tg = 1f;
+                                float fl = gFloor * 0.65f;
+                                if (tg < fl) tg = fl; else if (tg > 1f) tg = 1f;
                                 float sg = (tg > smGain[k]) ? (0.55f * smGain[k] + 0.45f * tg) : (0.85f * smGain[k] + 0.15f * tg);
                                 smGain[k] = sg;
                                 re[k] *= sg; im[k] *= sg;
