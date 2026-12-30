@@ -125,6 +125,82 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     public static boolean isScannerPowerOn() { return sScannerPowerOn; }
     public static boolean isScannerSoundOn() { return sScannerSoundOn; }
+    public static boolean isScannerConnectedStatic() {
+        return sActiveMainInstance != null && sMainWebViewRef != null;
+    }
+
+    public static String getActiveServerUrlStatic(SharedPreferences sp) {
+        MainActivity inst = sActiveMainInstance;
+        if (inst != null && inst.activeServerUrl != null && !inst.activeServerUrl.trim().isEmpty()) {
+            return inst.activeServerUrl.trim();
+        }
+        if (sp != null) {
+            String loc = sp.getString("local_url", "");
+            if (loc != null && !loc.trim().isEmpty()) return loc.trim();
+            String ts = sp.getString("tailscale_url", "");
+            if (ts != null && !ts.trim().isEmpty()) return ts.trim();
+        }
+        return "";
+    }
+
+    public static boolean applyBankProfileFromAuto(final String banksCsv, final String profileName) {
+        final MainActivity inst = sActiveMainInstance;
+        if (inst == null || sMainWebViewRef == null || banksCsv == null || banksCsv.trim().isEmpty()) {
+            return false;
+        }
+        inst.mainHandler.post(() -> inst.applyBankProfileInWebView(inst, banksCsv, profileName));
+        return true;
+    }
+
+    public static boolean executeAutoScannerAction(final Context ctx, final String actionId) {
+        final MainActivity inst = sActiveMainInstance;
+        if (inst == null || actionId == null) return false;
+        inst.mainHandler.post(() -> {
+            try {
+                if ("toggle_scanner_audio".equals(actionId)) {
+                    inst.toggleScannerAudioFromBt();
+                } else if ("toggle_ts_r5".equals(actionId)) {
+                    inst.toggleTalksportAndRadio5();
+                } else if ("sync_duck_ui".equals(actionId)) {
+                    boolean next = PriorityRadioEngine.isAutoDuckEnabled(inst.prefs);
+                    if (inst.webView != null) {
+                        inst.webView.evaluateJavascript(
+                                "try{window.__simpleAutoDuckOn=" + next + ";if(window.__syncPowerAndMuteUi)window.__syncPowerAndMuteUi();}catch(e){}",
+                                null
+                        );
+                    }
+                    inst.syncMediaNotificationNow();
+                } else if ("cycle_dsp".equals(actionId)) {
+                    if (inst.webView != null) {
+                        inst.webView.evaluateJavascript(
+                                "try{var cur=window.__scannerDspMode||0;var curEq=(cur&1)===1,curNr=(cur>>1)>0;" +
+                                "var nrOnLvl=((parseInt(window.__nrStrengthPct,10)||55)>=75)?2:1;" +
+                                "var nxt=(!curEq&&!curNr)?1:((curEq&&!curNr)?(nrOnLvl<<1):((!curEq&&curNr)?((nrOnLvl<<1)|1):0));" +
+                                "if(window.__applyScannerDspState)window.__applyScannerDspState(nxt,true);}catch(e){}",
+                                null
+                        );
+                    }
+                } else if ("toggle_dsp_all_off".equals(actionId)) {
+                    if (inst.webView != null) {
+                        inst.webView.evaluateJavascript(
+                                "try{var curM=window.__scannerDspMode||0;if(curM>0){window.__lastActiveDspMode=curM;" +
+                                "localStorage.setItem('proscan_last_active_dsp_mode_v1',String(curM));" +
+                                "if(window.__applyScannerDspState)window.__applyScannerDspState(0,false);" +
+                                "if(typeof showDisplayHud==='function')showDisplayHud('DSP & NR: ALL OFF',1400);}else{" +
+                                "var eqP=parseInt(window.__dspEqPct,10)||0,nrP=parseInt(window.__nrStrengthPct,10)||0;" +
+                                "var fb=((nrP>0?((nrP>=75?2:1)<<1):0)|(eqP>0?1:0))||1;" +
+                                "var rm=(window.__lastActiveDspMode>0)?window.__lastActiveDspMode:fb;" +
+                                "if(window.__applyScannerDspState)window.__applyScannerDspState(rm,true);}}catch(e){}",
+                                null
+                        );
+                    }
+                } else {
+                    inst.executeMappedMediaAction(actionId);
+                }
+            } catch (Exception ignored) {}
+        });
+        return true;
+    }
 
     public static boolean toggleScannerPowerFromExternal() {
         final boolean next = !(sScannerPowerOn || sScannerSoundOn);
@@ -259,7 +335,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         }
 
-        private static void notifyStationChanged(final String url, final String name, final boolean playing, final String reason) {
+        public static void notifyStationChanged(final String url, final String name, final boolean playing, final String reason) {
             final StationChangeListener l = stationChangeListener;
             if (l != null) {
                 handler.post(() -> {

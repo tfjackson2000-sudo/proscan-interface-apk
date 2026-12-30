@@ -270,6 +270,7 @@ public class AudioKeepAliveService extends Service {
         curPlaying = playing;
         curDuckOn = duckOn;
         ensureMediaSession();
+        ProScanAutoMediaService.syncExternalMetadata(curTitle, curSubtitle, curPlaying);
         try {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
