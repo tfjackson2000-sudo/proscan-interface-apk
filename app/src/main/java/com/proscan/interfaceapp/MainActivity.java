@@ -3229,7 +3229,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         @JavascriptInterface
         public void setScannerAudioConnected(final boolean connected) {
             sScannerSoundOn = connected;
-            if (connected) sScannerPowerOn = true;
+            if (connected) {
+                sScannerPowerOn = true;
+                ProScanAutoMediaService.stopHeadlessScannerAudioIfMainActive();
+            }
             if (!connected) {
                 PriorityRadioEngine.onScannerRxStateChanged(prefs, false, false);
             }
@@ -3243,6 +3246,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         public void syncScannerState(final boolean powerOn, final boolean soundOn) {
             sScannerPowerOn = powerOn;
             sScannerSoundOn = soundOn;
+            if (soundOn) {
+                ProScanAutoMediaService.stopHeadlessScannerAudioIfMainActive();
+            }
         }
 
         @JavascriptInterface
