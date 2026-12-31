@@ -7,6 +7,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.UiModeManager;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.ContentUris;
@@ -16,7 +17,9 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -48,11 +51,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -101,6 +106,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -108,6 +114,7 @@ import java.util.zip.GZIPInputStream;
 public class MainActivity extends Activity implements SensorEventListener {
 
     private static final int REQ_LOAD_JSON = 901;
+    private volatile boolean pendingApkInstallAfterPerm = false;
     private static WebView sMainWebViewRef = null;
     private static volatile MainActivity sActiveMainInstance = null;
     private static volatile boolean sScannerPowerOn = false;
@@ -2724,24 +2731,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                     AlertDialog.Builder dlg = new AlertDialog.Builder(MainActivity.this);
                     if (hasNewer) {
                         dlg.setTitle("Update Available: v" + fRemote)
-                                .setMessage("A newer ProScan APK is ready.\n\nInstalled: v" + fInstalled + "\nLatest on GitHub: v" + fRemote + "\n\nTap Download APK to install the update.")
-                                .setPositiveButton("Download APK", (d, w) -> {
-                                    try {
-                                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl)));
-                                    } catch (Exception e) {
-                                        Toast.makeText(MainActivity.this, "Could not open download link", Toast.LENGTH_SHORT).show();
-                                    }
-                                })
+                                .setMessage("A newer ProScan APK is ready.\n\nInstalled: v" + fInstalled + "\nLatest on GitHub: v" + fRemote + "\n\nTap Download & Install to update inside the app.")
+                                .setPositiveButton("Download & Install", (d, w) -> downloadAndInstallApkInApp(fUrl, fRemote))
                                 .setNegativeButton("Later", null);
                     } else {
                         dlg.setTitle("Up to Date (v" + fInstalled + ")")
                                 .setMessage("You already have the latest release.\n\nInstalled: v" + fInstalled + "\nGitHub Release: v" + fRemote)
                                 .setPositiveButton("OK", null)
-                                .setNeutralButton("Re-download APK", (d, w) -> {
-                                    try {
-                                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl)));
-                                    } catch (Exception ignored) {}
-                                });
+                                .setNeutralButton("Re-download & Install", (d, w) -> downloadAndInstallApkInApp(fUrl, fRemote));
                     }
                     dlg.show();
                 });
@@ -2753,6 +2750,206 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
             }
         });
+    }
+
+    private void downloadAndInstallApkInApp(final String downloadUrl, final String versionLabel) {
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        int pad = (int) (18 * getResources().getDisplayMetrics().density);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad / 2);
+
+        final TextView statusTv = new TextView(this);
+        statusTv.setText("Connecting to GitHub...");
+        statusTv.setTextSize(14f);
+        box.addView(statusTv);
+
+        final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(0);
+        bar.setIndeterminate(true);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        barLp.topMargin = (int) (12 * getResources().getDisplayMetrics().density);
+        bar.setLayoutParams(barLp);
+        box.addView(bar);
+
+        final AlertDialog progDlg = new AlertDialog.Builder(this)
+                .setTitle("Downloading ProScan" + (versionLabel != null && !versionLabel.isEmpty() ? (" v" + versionLabel) : ""))
+                .setView(box)
+                .setCancelable(false)
+                .setNegativeButton("Cancel", (d, w) -> cancelled.set(true))
+                .create();
+        progDlg.show();
+
+        new Thread(() -> {
+            File tmpFile = new File(getCacheDir(), ApkUpdateProvider.APK_FILENAME + ".tmp");
+            File finalFile = ApkUpdateProvider.getApkFile(MainActivity.this);
+            HttpURLConnection conn = null;
+            try {
+                if (tmpFile.exists()) tmpFile.delete();
+                String curUrl = downloadUrl;
+                int code = -1;
+                for (int hop = 0; hop < 6; hop++) {
+                    if (cancelled.get()) return;
+                    conn = (HttpURLConnection) new URL(curUrl).openConnection();
+                    conn.setConnectTimeout(12000);
+                    conn.setReadTimeout(20000);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("User-Agent", "ProScan-Interface-APK");
+                    code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_MOVED_PERM
+                            || code == HttpURLConnection.HTTP_MOVED_TEMP
+                            || code == HttpURLConnection.HTTP_SEE_OTHER
+                            || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (loc == null || loc.trim().isEmpty()) break;
+                        curUrl = new URL(new URL(curUrl), loc.trim()).toString();
+                    } else {
+                        break;
+                    }
+                }
+                if (cancelled.get()) return;
+                if (conn == null || code != HttpURLConnection.HTTP_OK) {
+                    throw new Exception("HTTP " + code);
+                }
+
+                final long totalBytes = conn.getContentLengthLong();
+                mainHandler.post(() -> {
+                    bar.setIndeterminate(totalBytes <= 0);
+                    statusTv.setText(totalBytes > 0
+                            ? String.format(Locale.US, "0%% • 0.0 / %.1f MB", totalBytes / (1024.0 * 1024.0))
+                            : "Downloading APK...");
+                });
+
+                byte[] buf = new byte[16384];
+                long readBytes = 0L;
+                long lastUiMs = 0L;
+                byte[] header = new byte[4];
+                int headerLen = 0;
+                try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        if (cancelled.get()) {
+                            return;
+                        }
+                        if (headerLen < 4) {
+                            int copy = Math.min(4 - headerLen, n);
+                            System.arraycopy(buf, 0, header, headerLen, copy);
+                            headerLen += copy;
+                        }
+                        fos.write(buf, 0, n);
+                        readBytes += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastUiMs >= 65L) {
+                            lastUiMs = now;
+                            final long curRead = readBytes;
+                            mainHandler.post(() -> {
+                                if (totalBytes > 0) {
+                                    int pct = (int) Math.min(100L, (curRead * 100L) / totalBytes);
+                                    bar.setIndeterminate(false);
+                                    bar.setProgress(pct);
+                                    statusTv.setText(String.format(Locale.US, "%d%% • %.2f / %.2f MB",
+                                            pct, curRead / (1024.0 * 1024.0), totalBytes / (1024.0 * 1024.0)));
+                                } else {
+                                    statusTv.setText(String.format(Locale.US, "%.2f MB downloaded...", curRead / (1024.0 * 1024.0)));
+                                }
+                            });
+                        }
+                    }
+                    fos.flush();
+                }
+
+                if (cancelled.get()) return;
+                // Verify valid APK/ZIP magic bytes ("PK\x03\x04") and minimum size
+                if (readBytes < 50_000L || headerLen < 4
+                        || header[0] != 0x50 || header[1] != 0x4B || header[2] != 0x03 || header[3] != 0x04) {
+                    throw new Exception("Downloaded file is not a valid APK");
+                }
+                if (finalFile.exists()) finalFile.delete();
+                if (!tmpFile.renameTo(finalFile)) {
+                    throw new Exception("Could not save APK file");
+                }
+
+                mainHandler.post(() -> {
+                    bar.setIndeterminate(false);
+                    bar.setProgress(100);
+                    statusTv.setText("Download complete • Launching installer...");
+                    try { progDlg.dismiss(); } catch (Exception ignored) {}
+                    launchPendingApkInstaller();
+                });
+            } catch (Exception e) {
+                if (tmpFile.exists()) tmpFile.delete();
+                if (cancelled.get()) {
+                    mainHandler.post(() -> Toast.makeText(MainActivity.this, "Update download cancelled", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                final String errMsg = e.getMessage() != null ? e.getMessage() : "Download failed";
+                mainHandler.post(() -> {
+                    try { progDlg.dismiss(); } catch (Exception ignored) {}
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Download Failed")
+                            .setMessage("Could not download update in-app (" + errMsg + ").\n\nYou can retry or open the link in your browser.")
+                            .setPositiveButton("Retry", (d, w) -> downloadAndInstallApkInApp(downloadUrl, versionLabel))
+                            .setNeutralButton("Open in Browser", (d, w) -> {
+                                try {
+                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)));
+                                } catch (Exception ignored) {}
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                });
+            } finally {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Exception ignored) {}
+                }
+                if (cancelled.get() && tmpFile.exists()) {
+                    tmpFile.delete();
+                }
+            }
+        }, "ProScanApkUpdater").start();
+    }
+
+    private void launchPendingApkInstaller() {
+        File apkFile = ApkUpdateProvider.getApkFile(this);
+        if (!apkFile.exists() || apkFile.length() < 50_000L) {
+            Toast.makeText(this, "Downloaded APK not found", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingApkInstallAfterPerm = true;
+            new AlertDialog.Builder(this)
+                    .setTitle("Allow App Installs")
+                    .setMessage("To install updates directly inside ProScan, enable \"Allow from this source\" on the next screen, then press Back.")
+                    .setPositiveButton("Open Settings", (d, w) -> {
+                        try {
+                            Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName()));
+                            startActivity(permIntent);
+                        } catch (Exception e) {
+                            pendingApkInstallAfterPerm = false;
+                            Toast.makeText(MainActivity.this, "Could not open install settings", Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setNegativeButton("Cancel", (d, w) -> pendingApkInstallAfterPerm = false)
+                    .show();
+            return;
+        }
+        pendingApkInstallAfterPerm = false;
+        try {
+            Uri apkUri = ApkUpdateProvider.getApkUri();
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(install);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not launch installer: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void setBgServiceRunning(boolean enable) {
@@ -3666,6 +3863,9 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         @JavascriptInterface
         public void exitApp() { mainHandler.post(() -> closeAndExitApp()); }
+
+        @JavascriptInterface
+        public boolean isTvDevice() { return isTelevisionDevice(); }
     }
 
     private void showBothSystemBarsNow() {
@@ -6044,6 +6244,66 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        });\n");
         js.append("      }\n");
         js.append("      window.__syncThemeInMem();\n");
+        js.append("    }\n");
+        js.append("    if (!window.__tvRemoteNavInstalled) {\n");
+        js.append("      window.__tvRemoteNavInstalled = true;\n");
+        js.append("      var tvSt = document.createElement('style');\n");
+        js.append("      tvSt.textContent = '.tv-dpad-focus{outline:3px solid #38bdf8!important;outline-offset:2px!important;box-shadow:0 0 14px rgba(56,189,248,0.88)!important;position:relative;z-index:9999!important;}';\n");
+        js.append("      document.head.appendChild(tvSt);\n");
+        js.append("      window.__tvFocusEl = null;\n");
+        js.append("      window.__onTvRemoteKey = function(act) {\n");
+        js.append("        try {\n");
+        js.append("          var root = document.getElementById('custom-scanner-ui') || document.body;\n");
+        js.append("          var all = Array.prototype.slice.call(root.querySelectorAll('button, input[type=\"button\"], input[type=\"submit\"]'));\n");
+        js.append("          var vis = all.filter(function(el) {\n");
+        js.append("            if (!el || el.disabled) return false;\n");
+        js.append("            var cs = getComputedStyle(el);\n");
+        js.append("            if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) return false;\n");
+        js.append("            var r = el.getBoundingClientRect();\n");
+        js.append("            return r.width > 8 && r.height > 8 && r.bottom > 0 && r.right > 0;\n");
+        js.append("          });\n");
+        js.append("          if (!vis.length) return;\n");
+        js.append("          var cur = window.__tvFocusEl;\n");
+        js.append("          if (!cur || vis.indexOf(cur) === -1) cur = null;\n");
+        js.append("          function setFocus(el) {\n");
+        js.append("            if (window.__tvFocusEl) window.__tvFocusEl.classList.remove('tv-dpad-focus');\n");
+        js.append("            window.__tvFocusEl = el;\n");
+        js.append("            if (el) {\n");
+        js.append("              el.classList.add('tv-dpad-focus');\n");
+        js.append("              try { el.scrollIntoView({block:'nearest', inline:'nearest'}); } catch(e) {}\n");
+        js.append("            }\n");
+        js.append("          }\n");
+        js.append("          if (act === 'ok') {\n");
+        js.append("            if (!cur) { setFocus(vis[0]); return; }\n");
+        js.append("            cur.click();\n");
+        js.append("            return;\n");
+        js.append("          }\n");
+        js.append("          if (!cur) { setFocus(vis[0]); return; }\n");
+        js.append("          var cr = cur.getBoundingClientRect();\n");
+        js.append("          var cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;\n");
+        js.append("          var best = null, bestScore = 1e12;\n");
+        js.append("          for (var i = 0; i < vis.length; i++) {\n");
+        js.append("            var el = vis[i]; if (el === cur) continue;\n");
+        js.append("            var r = el.getBoundingClientRect();\n");
+        js.append("            var ex = r.left + r.width / 2, ey = r.top + r.height / 2;\n");
+        js.append("            var dx = ex - cx, dy = ey - cy;\n");
+        js.append("            var primary = 0, cross = 0;\n");
+        js.append("            if (act === 'right') { if (dx <= 6) continue; primary = dx; cross = Math.abs(dy); }\n");
+        js.append("            else if (act === 'left') { if (dx >= -6) continue; primary = -dx; cross = Math.abs(dy); }\n");
+        js.append("            else if (act === 'down') { if (dy <= 6) continue; primary = dy; cross = Math.abs(dx); }\n");
+        js.append("            else if (act === 'up') { if (dy >= -6) continue; primary = -dy; cross = Math.abs(dx); }\n");
+        js.append("            else continue;\n");
+        js.append("            var sc = primary + cross * 2.6;\n");
+        js.append("            if (sc < bestScore) { bestScore = sc; best = el; }\n");
+        js.append("          }\n");
+        js.append("          if (!best) {\n");
+        js.append("            var idx = vis.indexOf(cur);\n");
+        js.append("            var step = (act === 'right' || act === 'down') ? 1 : -1;\n");
+        js.append("            best = vis[(idx + step + vis.length) % vis.length];\n");
+        js.append("          }\n");
+        js.append("          if (best) setFocus(best);\n");
+        js.append("        } catch(e) {}\n");
+        js.append("      };\n");
         js.append("    }\n");
         js.append("  } catch (e) {}\n");
         js.append("})();");
@@ -8748,6 +9008,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                 sensorManager.registerListener(this, tiltSensor, SensorManager.SENSOR_DELAY_GAME);
             }
         } catch (Exception ignored) {}
+        if (pendingApkInstallAfterPerm && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
+            pendingApkInstallAfterPerm = false;
+            mainHandler.postDelayed(this::launchPendingApkInstaller, 200L);
+        }
         if (waitingForTailscaleReturn || (isOfflineOverlayVisible && isVpnActive())) {
             waitingForTailscaleReturn = false;
             String loc = prefs.getString("local_url", "");
@@ -8816,6 +9080,103 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (hasFocus) hideSystemUI();
     }
 
+    private boolean isTelevisionDevice() {
+        try {
+            UiModeManager um = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+            if (um != null && um.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+                return true;
+            }
+        } catch (Exception ignored) {}
+        try {
+            PackageManager pm = getPackageManager();
+            if (pm != null && (pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
+                    || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                    || pm.hasSystemFeature("amazon.hardware.fire_tv"))) {
+                return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private void dispatchJsRemoteKey(final String action) {
+        if (webView == null) return;
+        final String js = "try{if(typeof window.__onTvRemoteKey==='function')window.__onTvRemoteKey("
+                + JSONObject.quote(action) + ");}catch(e){}";
+        webView.evaluateJavascript(js, null);
+    }
+
+    private void showTvMenuOrExitDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("ProScan Interface (Fire TV)")
+                .setMessage("Choose an option:")
+                .setPositiveButton("Exit ProScan", (d, w) -> closeAndExitApp())
+                .setNeutralButton("Tools Menu", (d, w) -> showPresetsBackupMenu())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     @Override
-    public void onBackPressed() { showSetupDialog(false); }
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            int code = event.getKeyCode();
+            if (!isOfflineOverlayVisible) {
+                if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                        || code == KeyEvent.KEYCODE_MEDIA_PLAY
+                        || code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+                    toggleScannerAudioFromBt();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_MENU) {
+                    showPresetsBackupMenu();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+                    executeMappedMediaAction("scanner_hold");
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                    executeMappedMediaAction("scanner_scan");
+                    return true;
+                }
+                if (isTelevisionDevice()) {
+                    if (code == KeyEvent.KEYCODE_DPAD_LEFT) { dispatchJsRemoteKey("left"); return true; }
+                    if (code == KeyEvent.KEYCODE_DPAD_RIGHT) { dispatchJsRemoteKey("right"); return true; }
+                    if (code == KeyEvent.KEYCODE_DPAD_UP) { dispatchJsRemoteKey("up"); return true; }
+                    if (code == KeyEvent.KEYCODE_DPAD_DOWN) { dispatchJsRemoteKey("down"); return true; }
+                    if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                        dispatchJsRemoteKey("ok");
+                        return true;
+                    }
+                }
+            }
+            if (code == KeyEvent.KEYCODE_BACK && isTelevisionDevice()) {
+                if (isOfflineOverlayVisible) {
+                    showTvMenuOrExitDialog();
+                    return true;
+                }
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "(function(){var ids=['proscan-login-panel','proscan-brand-panel','proscan-manual-panel'];" +
+                            "for(var i=0;i<ids.length;i++){var el=document.getElementById(ids[i]);if(el&&!el.hidden){el.hidden=true;return 'closed';}}return 'open';})();",
+                            val -> {
+                                if (val == null || !val.contains("closed")) {
+                                    showTvMenuOrExitDialog();
+                                }
+                            }
+                    );
+                    return true;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (isTelevisionDevice()) {
+            showTvMenuOrExitDialog();
+        } else {
+            showSetupDialog(false);
+        }
+    }
 }

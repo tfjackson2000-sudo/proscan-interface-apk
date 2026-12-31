@@ -1,0 +1,96 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep Midnight Background -->
+    <path
+        android:fillColor="#0B111A"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- Subtle Outer Cyan Frame -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.5"
+        android:strokeAlpha="0.38"
+        android:pathData="M14,14 L306,14 A6,6 0 0,1 312,20 L312,160 A6,6 0 0,1 306,166 L14,166 A6,6 0 0,1 8,160 L8,20 A6,6 0 0,1 14,14 Z" />
+
+    <!-- Scanner Antenna -->
+    <path
+        android:fillColor="#1E242B"
+        android:strokeColor="#090B0E"
+        android:strokeWidth="1.5"
+        android:pathData="M62,24 L70,24 L69,50 L63,50 Z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M62,24 A4,4 0 0,1 70,24 Z" />
+
+    <!-- Radio Waves from Antenna -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.2"
+        android:strokeAlpha="0.55"
+        android:pathData="M78,24 A12,12 0 0,1 78,42" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.0"
+        android:strokeAlpha="0.30"
+        android:pathData="M86,18 A20,20 0 0,1 86,48" />
+
+    <!-- Scanner Chassis -->
+    <path
+        android:fillColor="#1E242B"
+        android:strokeColor="#334155"
+        android:strokeWidth="2"
+        android:pathData="M48,50 L132,50 A8,8 0 0,1 140,58 L140,144 A10,10 0 0,1 130,154 L50,154 A10,10 0 0,1 40,144 L40,58 A8,8 0 0,1 48,50 Z" />
+
+    <!-- Glowing Phosphor Green LCD Screen -->
+    <path
+        android:fillColor="#052E16"
+        android:strokeColor="#22C55E"
+        android:strokeWidth="1.8"
+        android:pathData="M50,60 L130,60 A4,4 0 0,1 134,64 L134,96 A4,4 0 0,1 130,100 L50,100 A4,4 0 0,1 46,96 L46,64 A4,4 0 0,1 50,60 Z" />
+
+    <!-- LCD Frequency Bars -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M54,68 L72,68 L72,72 L54,72 Z M54,77 L98,77 L98,82 L54,82 Z M54,87 L112,87 L112,92 L54,92 Z" />
+
+    <!-- LCD Signal Strength Bars -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M114,72 L117,72 L117,76 L114,76 Z M119,69 L122,69 L122,76 L119,76 Z M124,66 L127,66 L127,76 L124,76 Z" />
+
+    <!-- Speaker Grille -->
+    <path
+        android:strokeColor="#090B0E"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M56,112 L124,112 M54,120 L126,120 M56,128 L124,128" />
+
+    <!-- Keypad Dots -->
+    <path
+        android:fillColor="#475569"
+        android:pathData="M58,140 A3,3 0 1,1 58,140.1 Z M74,140 A3,3 0 1,1 74,140.1 Z M90,140 A3,3 0 1,1 90,140.1 Z M106,140 A3,3 0 1,1 106,140.1 Z M122,140 A3,3 0 1,1 122,140.1 Z" />
+
+    <!-- Right-Side RF Spectrum / Audio Visualizer Bars -->
+    <path
+        android:fillColor="#0F172A"
+        android:strokeColor="#1E293B"
+        android:strokeWidth="1.5"
+        android:pathData="M164,46 L286,46 A8,8 0 0,1 294,54 L294,134 A8,8 0 0,1 286,142 L164,142 A8,8 0 0,1 156,134 L156,54 A8,8 0 0,1 164,46 Z" />
+
+    <!-- Active Signal Spectrum Bars -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M172,110 h10 v18 h-10 z M188,92 h10 v36 h-10 z M204,72 h10 v56 h-10 z M220,60 h10 v68 h-10 z M236,78 h10 v50 h-10 z M252,96 h10 v32 h-10 z M268,106 h10 v22 h-10 z" />
+
+    <!-- Cyan Accent Line under Spectrum -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M172,132 L278,132 L278,135 L172,135 Z" />
+</vector>
