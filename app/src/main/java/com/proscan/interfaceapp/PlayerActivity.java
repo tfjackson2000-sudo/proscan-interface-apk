@@ -2245,7 +2245,7 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         js.append("      window.renderPlaylist();\n");
         js.append("    } else if (errMsg) {\n");
         js.append("      var ro2 = document.getElementById('track-main-readout');\n");
-        js.append("      if (ro2) ro2.innerText = 'DELETE FAILED — CHECK PC TRANSCRIBER';\n");
+        js.append("      if (ro2) ro2.innerText = 'DELETE FAILED: ' + String(errMsg).slice(0, 48).toUpperCase();\n");
         js.append("    }\n");
         js.append("  };\n");
         js.append("  window.__syncPlayerFilterBar = function() {\n");
@@ -4182,41 +4182,50 @@ public class PlayerActivity extends Activity implements SensorEventListener {
                                 String respText = "";
                                 String lastErr = "PC transcriber not reachable (port 5055)";
                                 for (String host : hosts) {
-                                    HttpURLConnection conn = null;
-                                    try {
-                                        URL u = new URL("http://" + host + ":5055/api/delete");
-                                        conn = (HttpURLConnection) u.openConnection();
-                                        conn.setRequestMethod("POST");
-                                        conn.setConnectTimeout(4500);
-                                        conn.setReadTimeout(12000);
-                                        conn.setDoOutput(true);
-                                        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                                        byte[] payload = bodyStr.getBytes(StandardCharsets.UTF_8);
-                                        conn.setFixedLengthStreamingMode(payload.length);
-                                        OutputStream os = conn.getOutputStream();
-                                        os.write(payload);
-                                        os.flush();
-                                        os.close();
-                                        int code = conn.getResponseCode();
-                                        if (code == 200) {
-                                            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                                            StringBuilder sb = new StringBuilder();
-                                            String line;
-                                            while ((line = br.readLine()) != null) sb.append(line);
-                                            br.close();
-                                            respText = sb.toString();
-                                            lastErr = "";
-                                            break;
-                                        } else {
-                                            lastErr = "HTTP " + code + " from " + host + ":5055";
-                                        }
-                                    } catch (Exception ex) {
-                                        lastErr = ex.getMessage() != null ? ex.getMessage() : ("Could not reach " + host + ":5055");
-                                    } finally {
-                                        if (conn != null) {
-                                            try { conn.disconnect(); } catch (Exception ignored) {}
+                                    boolean hostSucceeded = false;
+                                    for (int attempt = 0; attempt < 2; attempt++) {
+                                        HttpURLConnection conn = null;
+                                        try {
+                                            URL u = new URL("http://" + host + ":5055/api/delete");
+                                            conn = (HttpURLConnection) u.openConnection();
+                                            conn.setRequestMethod("POST");
+                                            conn.setConnectTimeout(5000);
+                                            conn.setReadTimeout(35000);
+                                            conn.setDoOutput(true);
+                                            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                                            conn.setRequestProperty("Connection", "close");
+                                            byte[] payload = bodyStr.getBytes(StandardCharsets.UTF_8);
+                                            conn.setFixedLengthStreamingMode(payload.length);
+                                            OutputStream os = conn.getOutputStream();
+                                            os.write(payload);
+                                            os.flush();
+                                            os.close();
+                                            int code = conn.getResponseCode();
+                                            if (code == 200) {
+                                                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                                                StringBuilder sb = new StringBuilder();
+                                                String line;
+                                                while ((line = br.readLine()) != null) sb.append(line);
+                                                br.close();
+                                                respText = sb.toString();
+                                                lastErr = "";
+                                                hostSucceeded = true;
+                                                break;
+                                            } else {
+                                                lastErr = "HTTP " + code + " from " + host + ":5055";
+                                            }
+                                        } catch (Exception ex) {
+                                            lastErr = ex.getMessage() != null ? ex.getMessage() : ("Could not reach " + host + ":5055");
+                                            if (attempt == 0) {
+                                                try { Thread.sleep(250L); } catch (InterruptedException ignored) {}
+                                            }
+                                        } finally {
+                                            if (conn != null) {
+                                                try { conn.disconnect(); } catch (Exception ignored) {}
+                                            }
                                         }
                                     }
+                                    if (hostSucceeded) break;
                                 }
 
                                 final JSONArray deletedMeta = new JSONArray();
