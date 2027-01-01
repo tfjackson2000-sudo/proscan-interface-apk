@@ -871,7 +871,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             handler.postDelayed(duckWatchdogRunnable, 500);
             syncLockScreenMetadata(cachedAppContext, cachedPrefs, true, null);
             final String lowerUrl = activeStationUrl.toLowerCase(Locale.ROOT);
-            if (lowerUrl.contains("talksport") || lowerUrl.contains("audioxi") || lowerUrl.contains("sharp-stream")) {
+            if (sMainWebViewRef != null && (lowerUrl.contains("talksport") || lowerUrl.contains("audioxi") || lowerUrl.contains("sharp-stream"))) {
                 startPersistentMainWebFallback(activeStationUrl, onStarted, onError);
                 return;
             }
@@ -918,19 +918,21 @@ public class MainActivity extends Activity implements SensorEventListener {
                             }
                         });
                         radioPlayer.setOnErrorListener((mp, what, extra) -> {
-                            if (isHlsStreamUrl(reqUrl) || isHlsStreamUrl(resolved)) {
-                                scheduleNativeMediaRetry(reqUrl, reqName, 5000L);
-                            } else {
+                            if (sMainWebViewRef != null && !isHlsStreamUrl(reqUrl) && !isHlsStreamUrl(resolved)) {
                                 startPersistentMainWebFallback(reqUrl, onStarted, onError);
+                            } else {
+                                if (onError != null) onError.run();
+                                scheduleNativeMediaRetry(reqUrl, reqName, 4500L);
                             }
                             return true;
                         });
                         radioPlayer.prepareAsync();
                     } catch (Exception e) {
-                        if (isHlsStreamUrl(reqUrl) || isHlsStreamUrl(resolved)) {
-                            scheduleNativeMediaRetry(reqUrl, reqName, 5000L);
-                        } else {
+                        if (sMainWebViewRef != null && !isHlsStreamUrl(reqUrl) && !isHlsStreamUrl(resolved)) {
                             startPersistentMainWebFallback(reqUrl, onStarted, onError);
+                        } else {
+                            if (onError != null) onError.run();
+                            scheduleNativeMediaRetry(reqUrl, reqName, 4500L);
                         }
                     }
                 });

@@ -1,9 +1,16 @@
 package com.proscan.interfaceapp;
 
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaDescription;
@@ -12,6 +19,9 @@ import android.media.MediaPlayer;
 import android.media.browse.MediaBrowser;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -49,14 +59,17 @@ import java.util.concurrent.TimeUnit;
  * Talks directly to the ProScan Web Server (:5000) and PC Transcriber (:5055)
  * even when MainActivity is not open on the phone (e.g. phone locked in pocket).
  *
- * Provides 3 car-friendly browsable tabs:
- *   1. Radio Stations (saved Broadcast Radio stations with Auto-Duck)
- *   2. Scanner & Profiles (Direct Live Audio, Hold/Resume, Scan, L/O, DSP/NR, Bank Profiles)
- *   3. Recent Recordings (streams recent MP3 calls from PC transcriber :5055)
+ * Features:
+ *   - Auto-triggers Tailscale VPN connect broadcast when away from home Wi-Fi
+ *   - 4 car-friendly tabs (BIG grid buttons for Profiles & Scanner, clean lists for Radio & Recordings)
+ *   - Live 512x512 dynamic car dashboard artwork on the Now Playing screen (replaces blank grey box)
+ *   - Quick Profile Flip button right on the Now Playing screen
+ *   - Native Broadcast Radio playback (including talkSPORT / sharp-stream) with live Scanner Auto-Duck
  */
 public class ProScanAutoMediaService extends MediaBrowserService {
 
     private static final String ROOT_ID = "__PROSCAN_AUTO_ROOT__";
+    private static final String TAB_PROFILES = "__TAB_PROFILES__";
     private static final String TAB_RADIO = "__TAB_RADIO__";
     private static final String TAB_SCANNER = "__TAB_SCANNER__";
     private static final String TAB_ARCHIVE = "__TAB_ARCHIVE__";
@@ -64,12 +77,13 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     private static final String CUSTOM_HOLD = "com.proscan.auto.HOLD";
     private static final String CUSTOM_SCANNER_AUDIO = "com.proscan.auto.SCANNER_AUDIO";
     private static final String CUSTOM_TS_R5 = "com.proscan.auto.TS_R5";
-    private static final String CUSTOM_CYCLE_DSP = "com.proscan.auto.CYCLE_DSP";
+    private static final String CUSTOM_NEXT_PROFILE = "com.proscan.auto.NEXT_PROFILE";
 
     private static final String CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED";
     private static final String CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT";
     private static final String CONTENT_STYLE_PLAYABLE_HINT = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT";
     private static final int CONTENT_STYLE_LIST = 1;
+    private static final int CONTENT_STYLE_GRID = 2;
 
     private static final String[] BANK_ORDER = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
     private static final Map<String, String> BANK_BUTTONS = new LinkedHashMap<>();
@@ -114,6 +128,11 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     private String lastTitle = "ProScan Interface";
     private String lastSubtitle = "UBCD260DN Scanner & Priority Radio";
     private boolean lastPlaying = false;
+    private String lastArtMode = "scan";
+    private String lastArtKey = "";
+    private Bitmap cachedDashboardArt = null;
+    private volatile String activeProfileName = "";
+    private volatile int activeProfileIdx = -1;
 
     // Direct ProScan HTTP session cache
     private volatile String cachedProScanBaseUrl = "";
@@ -122,6 +141,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     private volatile long lastLoginMs = 0L;
     private volatile String proscanCookieHeader = "";
     private volatile boolean bankProfileBusy = false;
+    private volatile long lastTailscaleTriggerMs = 0L;
 
     // Direct Headless Live Scanner Audio + Live RX Metadata / Auto-Duck
     private volatile boolean headlessScannerAudioOn = false;
@@ -179,7 +199,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             if (inst.headlessScannerAudioOn && !MainActivity.isScannerConnectedStatic()) {
                 return;
             }
-            inst.updateSessionDisplay(title, subtitle, playing);
+            String mode = MainActivity.PriorityRadioEngine.isRadioPlaying() ? "radio" : "scan";
+            inst.updateSessionDisplay(title, subtitle, playing, mode);
         });
     }
 
@@ -211,12 +232,15 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         boolean radPlaying = MainActivity.PriorityRadioEngine.isRadioPlaying();
         String radName = MainActivity.PriorityRadioEngine.getActiveStationName();
         if (radPlaying && radName != null && !radName.isEmpty()) {
-            updateSessionDisplay("Radio: " + radName, "Auto-Duck Active • ProScan", true);
+            updateSessionDisplay("Radio: " + radName, "Auto-Duck Active • ProScan", true, "radio");
         } else if (isEffectiveScannerSoundOn()) {
-            updateSessionDisplay("UBCD260DN Live Scanner", "Scanner Audio Active", true);
+            updateSessionDisplay("UBCD260DN Scanning", "Live Scanner Audio Active", true, "scan");
         } else {
-            updateSessionDisplay("ProScan Interface", "Direct ProScan Control Ready", false);
+            updateSessionDisplay("UBCD260DN ProScan", "Direct Scanner & Radio Ready", false, "scan");
         }
+
+        // Proactively warm connection / auto-trigger Tailscale VPN if away from home Wi-Fi
+        cmdExec.execute(() -> resolveProScanBaseUrl(false, true));
     }
 
     @Override
@@ -254,10 +278,36 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     public void onLoadChildren(final String parentId, final Result<List<MediaBrowser.MediaItem>> result) {
         if (ROOT_ID.equals(parentId)) {
             List<MediaBrowser.MediaItem> tabs = new ArrayList<>();
-            tabs.add(makeBrowsable(TAB_RADIO, "Radio", "Saved Broadcast Radio Stations", R.drawable.ic_auto_radio));
-            tabs.add(makeBrowsable(TAB_SCANNER, "Scanner", "Direct ProScan Controls & Bank Profiles", R.drawable.ic_auto_scanner));
-            tabs.add(makeBrowsable(TAB_ARCHIVE, "Recordings", "Recent Transcribed Calls", R.drawable.ic_auto_archive));
+            tabs.add(makeBrowsable(TAB_PROFILES, "Profiles", "Quick Bank Profile Buttons", R.drawable.ic_auto_profiles, CONTENT_STYLE_GRID));
+            tabs.add(makeBrowsable(TAB_RADIO, "Radio", "Broadcast Radio Stations", R.drawable.ic_auto_radio, CONTENT_STYLE_LIST));
+            tabs.add(makeBrowsable(TAB_SCANNER, "Scanner", "Live Audio & Controls", R.drawable.ic_auto_scanner, CONTENT_STYLE_GRID));
+            tabs.add(makeBrowsable(TAB_ARCHIVE, "Recordings", "Recent Transcribed Calls", R.drawable.ic_auto_archive, CONTENT_STYLE_LIST));
             result.sendResult(tabs);
+            return;
+        }
+
+        if (TAB_PROFILES.equals(parentId)) {
+            List<MediaBrowser.MediaItem> items = new ArrayList<>();
+            List<String[]> profiles = loadBankProfiles();
+            for (int i = 0; i < profiles.size(); i++) {
+                String[] prof = profiles.get(i);
+                boolean isCur = !activeProfileName.isEmpty() && activeProfileName.equalsIgnoreCase(prof[0]);
+                items.add(makePlayable(
+                        "profile:" + prof[1] + "|" + prof[0],
+                        (isCur ? "✓ " : "") + prof[0],
+                        "Banks " + prof[1].replace(",", " "),
+                        R.drawable.ic_auto_tile_profile
+                ));
+            }
+            // Also put quick Scanner Audio ON/OFF right alongside profiles for 1-tap driving convenience
+            boolean sndOn = isEffectiveScannerSoundOn();
+            items.add(makePlayable(
+                    "scan:toggle_scanner_audio",
+                    sndOn ? "Scanner: ON" : "Scanner: OFF",
+                    sndOn ? "Tap to mute live audio" : "Tap to start live audio",
+                    R.drawable.ic_auto_tile_audio
+            ));
+            result.sendResult(items);
             return;
         }
 
@@ -271,7 +321,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
 
             if (isPlaying) {
                 items.add(makePlayable("radio_action:stop", "Stop Broadcast Radio",
-                        "Currently playing: " + MainActivity.PriorityRadioEngine.getActiveStationName(),
+                        "Playing: " + MainActivity.PriorityRadioEngine.getActiveStationName(),
                         R.drawable.ic_auto_radio));
             }
 
@@ -292,57 +342,38 @@ public class ProScanAutoMediaService extends MediaBrowserService {
 
         if (TAB_SCANNER.equals(parentId)) {
             List<MediaBrowser.MediaItem> items = new ArrayList<>();
-            boolean appOpen = MainActivity.isScannerConnectedStatic();
             boolean sndOn = isEffectiveScannerSoundOn();
             boolean duckOn = MainActivity.PriorityRadioEngine.isAutoDuckEnabled(prefs);
-            int dspMode = prefs.getInt("scanner_dsp_mode", prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
-            int eqPct = prefs.getInt("dsp_eq_pct", 75);
-            int nrPct = prefs.getInt("nr_strength_pct", 55);
-            String dspSummary = describeDspMode(dspMode, eqPct, nrPct);
+            boolean vpnOn = isVpnActive();
 
             items.add(makePlayable("scan:toggle_scanner_audio",
-                    "Scanner Audio: " + (sndOn ? "ON" : "OFF"),
-                    appOpen ? "Live via ProScan App (with NR/EQ)"
-                            : (headlessScannerAudioOn ? "Streaming direct from ProScan • Tap to mute" : "Tap to stream direct from ProScan server"),
-                    R.drawable.ic_auto_scanner));
+                    sndOn ? "Audio: ON" : "Audio: OFF",
+                    sndOn ? "Tap to mute scanner" : "Tap to stream live",
+                    R.drawable.ic_auto_tile_audio));
             items.add(makePlayable("scan:scanner_hold",
-                    "Hold / Resume Channel",
-                    "Direct to ProScan • Locks or releases frequency",
-                    R.drawable.ic_auto_scanner));
+                    "HOLD / RES",
+                    "Hold or release channel",
+                    R.drawable.ic_auto_tile_hold));
             items.add(makePlayable("scan:scanner_scan",
-                    "Resume Scan",
-                    "Direct to ProScan • Send SCAN to UBCD260DN",
-                    R.drawable.ic_auto_scanner));
+                    "SCAN",
+                    "Resume UBCD260DN scan",
+                    R.drawable.ic_auto_tile_scan));
             items.add(makePlayable("scan:scanner_lo",
-                    "Lock Out Channel (L/O)",
-                    "Direct to ProScan • Temporarily lock out frequency",
-                    R.drawable.ic_auto_scanner));
-            items.add(makePlayable("scan:cycle_dsp",
-                    "DSP / NR: " + dspSummary,
-                    appOpen ? "Tap to cycle OFF / EQ / NR / EQ+NR" : "Saved preference (applies when phone app is open)",
-                    R.drawable.ic_auto_scanner));
-            items.add(makePlayable("scan:toggle_dsp_all_off",
-                    "DSP & NR: All OFF / Restore",
-                    "Quickly mute/restore all audio filtering",
-                    R.drawable.ic_auto_scanner));
+                    "LOCK OUT",
+                    "Lock out noisy channel",
+                    R.drawable.ic_auto_tile_lo));
+            items.add(makePlayable("scan:connect_tailscale",
+                    vpnOn ? "VPN: ON" : "Connect VPN",
+                    vpnOn ? "Tailscale active • Reconnect" : "Start Tailscale VPN",
+                    R.drawable.ic_auto_tile_vpn));
             items.add(makePlayable("scan:toggle_duck",
-                    "Radio Auto-Duck: " + (duckOn ? "ON" : "OFF"),
-                    "Automatically mutes radio when scanner receives",
-                    R.drawable.ic_auto_scanner));
+                    "Duck: " + (duckOn ? "ON" : "OFF"),
+                    "Mute radio on scanner RX",
+                    R.drawable.ic_auto_tile_audio));
             items.add(makePlayable("scan:reconnect_audio",
-                    "Reconnect / Kick Audio",
-                    "Re-probe Wi-Fi / Tailscale and restart scanner audio",
-                    R.drawable.ic_auto_scanner));
-
-            // Add saved Bank Profiles (falls back to shared storage or built-in defaults)
-            for (String[] prof : loadBankProfiles()) {
-                items.add(makePlayable(
-                        "profile:" + prof[1] + "|" + prof[0],
-                        "Bank Profile: " + prof[0],
-                        "Banks " + prof[1].replace(",", " ") + " • Direct ProScan",
-                        R.drawable.ic_auto_scanner
-                ));
-            }
+                    "Reconnect",
+                    "Restart live stream",
+                    R.drawable.ic_auto_tile_scan));
 
             result.sendResult(items);
             return;
@@ -404,12 +435,16 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         return out;
     }
 
-    private MediaBrowser.MediaItem makeBrowsable(String id, String title, String subtitle, int iconRes) {
+    private MediaBrowser.MediaItem makeBrowsable(String id, String title, String subtitle, int iconRes, int playableStyle) {
+        Bundle extras = new Bundle();
+        extras.putInt(CONTENT_STYLE_PLAYABLE_HINT, playableStyle);
+        extras.putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST);
         MediaDescription desc = new MediaDescription.Builder()
                 .setMediaId(id)
                 .setTitle(title)
                 .setSubtitle(subtitle)
                 .setIconUri(resIconUri(iconRes))
+                .setExtras(extras)
                 .build();
         return new MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_BROWSABLE);
     }
@@ -422,15 +457,6 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 .setIconUri(resIconUri(iconRes))
                 .build();
         return new MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_PLAYABLE);
-    }
-
-    private String describeDspMode(int mode, int eqPct, int nrPct) {
-        boolean eqOn = (mode & 1) == 1 && eqPct > 0;
-        boolean nrOn = (mode >> 1) > 0 && nrPct > 0;
-        if (eqOn && nrOn) return "EQ+NR " + nrPct + "%";
-        if (nrOn) return "NR " + nrPct + "%";
-        if (eqOn) return "EQ " + eqPct + "%";
-        return "OFF";
     }
 
     private List<RadioEntry> loadSavedRadioStations() {
@@ -462,7 +488,37 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         return out;
     }
 
-    // ==================== DIRECT PROSCAN HTTP ENGINE ====================
+    // ==================== TAILSCALE AUTO-CONNECT & DIRECT PROSCAN HTTP ====================
+
+    private boolean isVpnActive() {
+        try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    for (Network net : cm.getAllNetworks()) {
+                        NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                        if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private boolean sendTailscaleConnectBroadcast() {
+        try {
+            lastTailscaleTriggerMs = System.currentTimeMillis();
+            Intent i = new Intent("com.tailscale.ipn.CONNECT_VPN");
+            i.setComponent(new ComponentName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver"));
+            i.setPackage("com.tailscale.ipn");
+            sendBroadcast(i);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
 
     private String normalizeBaseUrl(String raw) {
         if (raw == null) return "";
@@ -484,41 +540,71 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         }
     }
 
-    private String resolveProScanBaseUrl(boolean forceReprobe) {
+    private boolean probeProScanUrl(String base, int timeoutMs) {
+        if (base == null || base.isEmpty()) return false;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(base + "/r_u-1&,M=0,,,,md=0").openConnection();
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            c.setRequestMethod("GET");
+            return c.getResponseCode() == 200;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private String resolveProScanBaseUrl(boolean forceReprobe, boolean allowAutoTailscale) {
         long now = System.currentTimeMillis();
         if (!forceReprobe && !cachedProScanBaseUrl.isEmpty() && (now - cachedProScanUrlMs) < 180_000L) {
             return cachedProScanBaseUrl;
         }
-        List<String> candidates = new ArrayList<>();
-        String[] rawList = new String[]{
-                MainActivity.getActiveServerUrlStatic(prefs),
-                prefs.getString("local_url", ""),
-                prefs.getString("tailscale_url", "")
-        };
-        for (String r : rawList) {
-            String norm = normalizeBaseUrl(r);
-            if (!norm.isEmpty() && !candidates.contains(norm)) {
-                candidates.add(norm);
+        String localNorm = normalizeBaseUrl(prefs.getString("local_url", ""));
+        String tsNorm = normalizeBaseUrl(prefs.getString("tailscale_url", ""));
+        String activeNorm = normalizeBaseUrl(MainActivity.getActiveServerUrlStatic(prefs));
+
+        List<String> firstPass = new ArrayList<>();
+        if (!activeNorm.isEmpty()) firstPass.add(activeNorm);
+        if (!localNorm.isEmpty() && !firstPass.contains(localNorm)) firstPass.add(localNorm);
+        if (!tsNorm.isEmpty() && !firstPass.contains(tsNorm)) firstPass.add(tsNorm);
+
+        for (String base : firstPass) {
+            if (probeProScanUrl(base, 1500)) {
+                cachedProScanBaseUrl = base;
+                cachedProScanUrlMs = System.currentTimeMillis();
+                return base;
             }
         }
-        for (String base : candidates) {
-            HttpURLConnection c = null;
-            try {
-                c = (HttpURLConnection) new URL(base + "/r_u-1&,M=0,,,,md=0").openConnection();
-                c.setConnectTimeout(1800);
-                c.setReadTimeout(2000);
-                c.setRequestMethod("GET");
-                if (c.getResponseCode() == 200) {
-                    cachedProScanBaseUrl = base;
-                    cachedProScanUrlMs = System.currentTimeMillis();
-                    return base;
+
+        // Neither local nor Tailscale answered — automatically trigger Tailscale VPN if configured!
+        if (allowAutoTailscale && !tsNorm.isEmpty()) {
+            boolean vpnAlready = isVpnActive();
+            if (!vpnAlready || (System.currentTimeMillis() - lastTailscaleTriggerMs) > 15_000L) {
+                sendTailscaleConnectBroadcast();
+                mainHandler.post(() -> updateSessionDisplay(
+                        "Connecting Tailscale...",
+                        "Starting VPN tunnel to PC ProScan",
+                        lastPlaying,
+                        "vpn"
+                ));
+                for (int i = 0; i < 9; i++) {
+                    try { Thread.sleep(750L); } catch (InterruptedException ignored) { break; }
+                    if (isVpnActive() && probeProScanUrl(tsNorm, 1800)) {
+                        cachedProScanBaseUrl = tsNorm;
+                        cachedProScanUrlMs = System.currentTimeMillis();
+                        mainHandler.post(() -> notifyChildrenChanged(TAB_SCANNER));
+                        return tsNorm;
+                    }
                 }
-            } catch (Exception ignored) {
-            } finally {
-                if (c != null) c.disconnect();
             }
         }
         return "";
+    }
+
+    private String resolveProScanBaseUrl(boolean forceReprobe) {
+        return resolveProScanBaseUrl(forceReprobe, true);
     }
 
     private boolean ensureProScanLoggedIn(String base, boolean force) {
@@ -666,8 +752,12 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             String base = resolveProScanBaseUrl(false);
             if (base.isEmpty()) base = resolveProScanBaseUrl(true);
             if (base.isEmpty()) {
-                mainHandler.post(() -> updateSessionDisplay("ProScan Server Offline",
-                        "Check Wi-Fi / Tailscale connection", lastPlaying));
+                mainHandler.post(() -> updateSessionDisplay(
+                        isVpnActive() ? "ProScan Server Offline" : "Tailscale VPN Off",
+                        isVpnActive() ? "Check PC ProScan :5000" : "Enable Always-on VPN or tap Connect VPN",
+                        lastPlaying,
+                        "vpn"
+                ));
                 return;
             }
             boolean ok = sendProScanButtonDirect(base, buttonId);
@@ -682,11 +772,12 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             mainHandler.post(() -> {
                 if (finalOk) {
                     updateSessionDisplay("Scanner: " + friendlyLabel,
-                            headlessScannerAudioOn ? "Sent directly to ProScan • Audio ON" : "Sent directly to ProScan",
-                            isEffectiveScannerSoundOn() || MainActivity.PriorityRadioEngine.isRadioPlaying());
+                            headlessScannerAudioOn ? "Sent to ProScan • Audio ON" : "Sent directly to ProScan",
+                            isEffectiveScannerSoundOn() || MainActivity.PriorityRadioEngine.isRadioPlaying(),
+                            "scan");
                 } else {
                     updateSessionDisplay("ProScan Command Failed",
-                            "Check server & remote login password", lastPlaying);
+                            "Check server & remote login password", lastPlaying, "vpn");
                 }
                 notifyChildrenChanged(TAB_SCANNER);
             });
@@ -721,7 +812,6 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         if (raw == null || raw.isEmpty()) return new LcdBankSnapshot(false, "", null);
         String meta = parseProScanMetadataLine(raw);
         String[] lines = raw.split("\\r?\\n");
-        // Find LCD PNG (index 3 in ProScan r_u-2: [0] empty, [1] meta, [2] panel, [3] LCD, [4] freq)
         String lcdB64 = (lines.length > 3 && lines[3] != null && lines[3].length() > 100) ? lines[3].trim() : "";
         if (lcdB64.isEmpty()) return new LcdBankSnapshot(false, meta, null);
 
@@ -807,9 +897,25 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         }
     }
 
+    private void cycleToNextBankProfile() {
+        List<String[]> profiles = loadBankProfiles();
+        if (profiles.isEmpty()) return;
+        activeProfileIdx = (activeProfileIdx + 1) % profiles.size();
+        String[] pick = profiles.get(activeProfileIdx);
+        String name = pick[0];
+        String csv = pick[1];
+        activeProfileName = name;
+        notifyChildrenChanged(TAB_PROFILES);
+        if (MainActivity.applyBankProfileFromAuto(csv, name)) {
+            updateSessionDisplay("Profile: " + name, "Banks " + csv.replace(",", " "), lastPlaying, "profile");
+        } else {
+            applyBankProfileDirectAsync(csv, name);
+        }
+    }
+
     private void applyBankProfileDirectAsync(final String banksCsv, final String profileName) {
         if (bankProfileBusy) {
-            updateSessionDisplay("Profile Busy", "Wait for bank switch to finish", lastPlaying);
+            updateSessionDisplay("Profile Busy", "Wait for bank switch to finish", lastPlaying, "profile");
             return;
         }
         final Set<String> targetSet = new HashSet<>();
@@ -820,15 +926,28 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         if (targetSet.isEmpty()) return;
 
         bankProfileBusy = true;
-        updateSessionDisplay("Profile: " + profileName, "Reading scanner LCD...", lastPlaying);
+        activeProfileName = profileName;
+        List<String[]> allP = loadBankProfiles();
+        for (int i = 0; i < allP.size(); i++) {
+            if (allP.get(i)[0].equalsIgnoreCase(profileName)) {
+                activeProfileIdx = i;
+                break;
+            }
+        }
+        notifyChildrenChanged(TAB_PROFILES);
+        updateSessionDisplay("Profile: " + profileName, "Reading scanner LCD...", lastPlaying, "profile");
 
         cmdExec.execute(() -> {
             try {
                 String base = resolveProScanBaseUrl(false);
                 if (base.isEmpty()) base = resolveProScanBaseUrl(true);
                 if (base.isEmpty()) {
-                    mainHandler.post(() -> updateSessionDisplay("ProScan Server Offline",
-                            "Check Wi-Fi / Tailscale", lastPlaying));
+                    mainHandler.post(() -> updateSessionDisplay(
+                            isVpnActive() ? "ProScan Server Offline" : "Tailscale VPN Off",
+                            isVpnActive() ? "Check PC ProScan :5000" : "Enable Always-on VPN or tap Connect VPN",
+                            lastPlaying,
+                            "vpn"
+                    ));
                     return;
                 }
                 ensureProScanLoggedIn(base, false);
@@ -839,7 +958,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                     Map<String, Boolean> curMap = readLiveBanksStableDirect(base);
                     if (curMap == null) {
                         mainHandler.post(() -> updateSessionDisplay("Profile: " + profileName,
-                                "Scanner LCD not ready (check connection)", lastPlaying));
+                                "Scanner LCD not ready", lastPlaying, "vpn"));
                         return;
                     }
                     List<String> turnOn = new ArrayList<>();
@@ -857,7 +976,6 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                         break;
                     }
 
-                    // Always turn desired banks ON first before turning old banks OFF
                     List<String[]> ops = new ArrayList<>();
                     for (String bk : turnOn) ops.add(new String[]{bk, "1"});
                     for (String bk : turnOff) ops.add(new String[]{bk, "0"});
@@ -874,7 +992,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                             mainHandler.post(() -> updateSessionDisplay(
                                     "Profile: " + profileName,
                                     (wantOn ? "+B" : "-B") + bk + " (" + stepNum + "/" + totalSteps + ")",
-                                    lastPlaying
+                                    lastPlaying,
+                                    "profile"
                             ));
                             if (waitBankFlipConfirmedDirect(base, bk, wantOn)) {
                                 break;
@@ -902,10 +1021,11 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 mainHandler.post(() -> updateSessionDisplay(
                         "Profile: " + profileName + " ✓",
                         "Active Banks: " + resultBanks,
-                        isEffectiveScannerSoundOn() || MainActivity.PriorityRadioEngine.isRadioPlaying()
+                        isEffectiveScannerSoundOn() || MainActivity.PriorityRadioEngine.isRadioPlaying(),
+                        "profile"
                 ));
             } catch (Exception e) {
-                mainHandler.post(() -> updateSessionDisplay("Profile Error", profileName, lastPlaying));
+                mainHandler.post(() -> updateSessionDisplay("Profile Error", profileName, lastPlaying, "vpn"));
             } finally {
                 bankProfileBusy = false;
             }
@@ -919,7 +1039,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         headlessScannerAudioOn = true;
         final int gen = ++headlessReconnectGeneration;
 
-        updateSessionDisplay("Connecting Scanner...", "Direct to ProScan Server", true);
+        updateSessionDisplay("Connecting Scanner...", "Direct to ProScan Server", true, "scan");
         AudioKeepAliveService.updateNotificationState(
                 getApplicationContext(),
                 "UBCD260DN Live Scanner",
@@ -928,6 +1048,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 MainActivity.PriorityRadioEngine.isAutoDuckEnabled(prefs)
         );
         notifyChildrenChanged(TAB_SCANNER);
+        notifyChildrenChanged(TAB_PROFILES);
 
         cmdExec.execute(() -> {
             String base = resolveProScanBaseUrl(forceReprobe);
@@ -936,9 +1057,15 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             if (base.isEmpty()) {
                 mainHandler.post(() -> {
                     headlessScannerAudioOn = false;
-                    updateSessionDisplay("ProScan Server Offline",
-                            "Check Wi-Fi / Tailscale", MainActivity.PriorityRadioEngine.isRadioPlaying());
+                    boolean vpn = isVpnActive();
+                    updateSessionDisplay(
+                            vpn ? "ProScan Server Offline" : "Tailscale VPN Off",
+                            vpn ? "Check PC ProScan :5000" : "Enable Always-on VPN or tap Connect VPN",
+                            MainActivity.PriorityRadioEngine.isRadioPlaying(),
+                            "vpn"
+                    );
                     notifyChildrenChanged(TAB_SCANNER);
+                    notifyChildrenChanged(TAB_PROFILES);
                 });
                 return;
             }
@@ -967,13 +1094,14 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                         try {
                             p.start();
                             startRxMetadataPoller(activeBase);
-                            String title = MainActivity.PriorityRadioEngine.isRadioPlaying()
+                            boolean radOn = MainActivity.PriorityRadioEngine.isRadioPlaying();
+                            String title = radOn
                                     ? ("Radio: " + MainActivity.PriorityRadioEngine.getActiveStationName())
                                     : "UBCD260DN Scanning";
-                            String sub = MainActivity.PriorityRadioEngine.isRadioPlaying()
+                            String sub = radOn
                                     ? "Auto-Duck Active • Direct Scanner ON"
-                                    : "Live Scanner Audio • ProScan Direct";
-                            updateSessionDisplay(title, sub, true);
+                                    : (!activeProfileName.isEmpty() ? ("Profile: " + activeProfileName + " • Live Audio") : "Live Scanner Audio • ProScan Direct");
+                            updateSessionDisplay(title, sub, true, radOn ? "radio" : "scan");
                             AudioKeepAliveService.updateNotificationState(
                                     getApplicationContext(),
                                     title,
@@ -982,6 +1110,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                                     MainActivity.PriorityRadioEngine.isAutoDuckEnabled(prefs)
                             );
                             notifyChildrenChanged(TAB_SCANNER);
+                            notifyChildrenChanged(TAB_PROFILES);
                         } catch (Exception ignored) {}
                     });
                     mp.setOnErrorListener((p, what, extra) -> {
@@ -1037,9 +1166,11 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             updateSessionDisplay(
                     radOn ? ("Radio: " + MainActivity.PriorityRadioEngine.getActiveStationName()) : "Scanner Audio OFF",
                     radOn ? "Broadcast Radio Only" : "Direct ProScan Ready",
-                    radOn
+                    radOn,
+                    radOn ? "radio" : "scan"
             );
             notifyChildrenChanged(TAB_SCANNER);
+            notifyChildrenChanged(TAB_PROFILES);
         }
     }
 
@@ -1067,7 +1198,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                             String sub = MainActivity.PriorityRadioEngine.isRadioPlaying()
                                     ? "Live RX • Radio Auto-Ducked"
                                     : "Live Scanner RX • ProScan Direct";
-                            updateSessionDisplay(chTitle, sub, true);
+                            updateSessionDisplay(chTitle, sub, true, "rx");
                             AudioKeepAliveService.updateNotificationState(
                                     getApplicationContext(),
                                     "RX: " + chTitle,
@@ -1090,8 +1221,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                                 : "UBCD260DN Scanning";
                         String sub = radOn
                                 ? "Auto-Duck Active • Direct Scanner ON"
-                                : "Live Scanner Audio • ProScan Direct";
-                        updateSessionDisplay(title, sub, true);
+                                : (!activeProfileName.isEmpty() ? ("Profile: " + activeProfileName + " • Live Audio") : "Live Scanner Audio • ProScan Direct");
+                        updateSessionDisplay(title, sub, true, radOn ? "radio" : "scan");
                     });
                 }
             } catch (Exception ignored) {}
@@ -1109,6 +1240,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     // ==================== ARCHIVE RECORDINGS (:5055) ====================
 
     private String resolveTranscriberBaseUrl() {
+        // Ensure Tailscale VPN is up if needed before checking :5055
+        resolveProScanBaseUrl(false, true);
         String[] candidates = new String[]{
                 cachedProScanBaseUrl,
                 MainActivity.getActiveServerUrlStatic(prefs),
@@ -1212,7 +1345,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         activeArchiveIdx = idx;
         playingArchiveMode = true;
         MainActivity.PriorityRadioEngine.onTtsSpeechStateChanged(prefs, true);
-        updateSessionDisplay(target.title, target.subtitle.isEmpty() ? "Playing Recording..." : target.subtitle, true);
+        updateSessionDisplay(target.title, target.subtitle.isEmpty() ? "Playing Recording..." : target.subtitle, true, "rx");
 
         bgExec.execute(() -> {
             try {
@@ -1229,14 +1362,14 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 mp.setOnPreparedListener(p -> {
                     try {
                         p.start();
-                        mainHandler.post(() -> updateSessionDisplay(target.title, target.subtitle, true));
+                        mainHandler.post(() -> updateSessionDisplay(target.title, target.subtitle, true, "rx"));
                     } catch (Exception ignored) {}
                 });
                 mp.setOnCompletionListener(p -> mainHandler.post(() -> stopArchivePlayback(true)));
                 mp.setOnErrorListener((p, w, ex) -> {
                     mainHandler.post(() -> {
                         stopArchivePlayback(true);
-                        updateSessionDisplay("Playback Error", target.title, false);
+                        updateSessionDisplay("Playback Error", target.title, false, "vpn");
                     });
                     return true;
                 });
@@ -1260,18 +1393,19 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             MainActivity.PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
             if (MainActivity.PriorityRadioEngine.isRadioPlaying()) {
                 updateSessionDisplay("Radio: " + MainActivity.PriorityRadioEngine.getActiveStationName(),
-                        "Auto-Duck Active • ProScan", true);
+                        "Auto-Duck Active • ProScan", true, "radio");
             } else {
-                updateSessionDisplay(lastTitle, lastSubtitle, isEffectiveScannerSoundOn());
+                updateSessionDisplay(lastTitle, lastSubtitle, isEffectiveScannerSoundOn(), "scan");
             }
         }
     }
 
-    // ==================== RADIO + DSP HELPERS ====================
+    // ==================== RADIO + SCANNER AUDIO HELPERS ====================
 
     private void playRadioStation(final String url, final String name) {
         stopArchivePlayback(false);
         MainActivity.PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+        MainActivity.PriorityRadioEngine.onScannerRxStateChanged(prefs, false, false, 0);
         MainActivity.PriorityRadioEngine.startStation(
                 getApplicationContext(),
                 prefs,
@@ -1279,7 +1413,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 name,
                 () -> mainHandler.post(() -> {
                     String sub = headlessScannerAudioOn ? "Auto-Duck Active • Direct Scanner ON" : "Auto-Duck Active • ProScan";
-                    updateSessionDisplay("Radio: " + name, sub, true);
+                    updateSessionDisplay("Radio: " + name, sub, true, "radio");
                     AudioKeepAliveService.updateNotificationState(
                             getApplicationContext(),
                             "Radio: " + name,
@@ -1287,12 +1421,13 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                             true,
                             MainActivity.PriorityRadioEngine.isAutoDuckEnabled(prefs)
                     );
+                    notifyChildrenChanged(TAB_RADIO);
                 }),
-                () -> mainHandler.post(() -> updateSessionDisplay("Stream Error", name, false))
+                () -> mainHandler.post(() -> updateSessionDisplay("Stream Error: " + name, "Retrying radio stream...", false, "vpn"))
         );
         MainActivity.PriorityRadioEngine.notifyStationChanged(url, name, true, "android_auto");
         MainActivity.announceRadioStationIfVoiceOn(name);
-        updateSessionDisplay("Radio: " + name, "Connecting...", true);
+        updateSessionDisplay("Radio: " + name, "Connecting stream...", true, "radio");
     }
 
     private void cycleRadioStation(int delta) {
@@ -1330,47 +1465,16 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         if (pick != null) playRadioStation(pick.url, pick.name);
     }
 
-    private void cycleDspPreferenceHeadless() {
-        int cur = prefs.getInt("scanner_dsp_mode", prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
-        boolean curEq = (cur & 1) == 1;
-        boolean curNr = (cur >> 1) > 0;
-        int nrPct = prefs.getInt("nr_strength_pct", 55);
-        int eqPct = prefs.getInt("dsp_eq_pct", 75);
-        int nrLvl = nrPct >= 75 ? 2 : 1;
-        int nxt = (!curEq && !curNr) ? 1 : ((curEq && !curNr) ? (nrLvl << 1) : ((!curEq && curNr) ? ((nrLvl << 1) | 1) : 0));
-        prefs.edit().putInt("scanner_dsp_mode", nxt).putBoolean("scanner_dsp_on", nxt > 0).apply();
-        updateSessionDisplay("DSP / NR: " + describeDspMode(nxt, eqPct, nrPct),
-                "Saved (applies when phone app is open)", lastPlaying);
-        notifyChildrenChanged(TAB_SCANNER);
-    }
-
-    private void toggleDspAllOffHeadless() {
-        int cur = prefs.getInt("scanner_dsp_mode", prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0);
-        int nrPct = prefs.getInt("nr_strength_pct", 55);
-        int eqPct = prefs.getInt("dsp_eq_pct", 75);
-        int nxt;
-        if (cur > 0) {
-            prefs.edit().putInt("last_active_dsp_mode", cur).putInt("scanner_dsp_mode", 0).putBoolean("scanner_dsp_on", false).apply();
-            nxt = 0;
-        } else {
-            int saved = prefs.getInt("last_active_dsp_mode", 0);
-            int fb = ((nrPct > 0 ? ((nrPct >= 75 ? 2 : 1) << 1) : 0) | (eqPct > 0 ? 1 : 0));
-            nxt = saved > 0 ? saved : (fb > 0 ? fb : 1);
-            prefs.edit().putInt("scanner_dsp_mode", nxt).putBoolean("scanner_dsp_on", nxt > 0).apply();
-        }
-        updateSessionDisplay("DSP / NR: " + describeDspMode(nxt, eqPct, nrPct),
-                "Saved (applies when phone app is open)", lastPlaying);
-        notifyChildrenChanged(TAB_SCANNER);
-    }
-
     private void toggleScannerAudioSmart() {
         if (MainActivity.isScannerConnectedStatic()) {
             MainActivity.executeAutoScannerAction(this, "toggle_scanner_audio");
             mainHandler.postDelayed(() -> {
                 updateSessionDisplay(lastTitle,
                         MainActivity.isScannerSoundOn() ? "Scanner Audio ON" : "Scanner Audio OFF",
-                        MainActivity.isScannerSoundOn() || MainActivity.PriorityRadioEngine.isRadioPlaying());
+                        MainActivity.isScannerSoundOn() || MainActivity.PriorityRadioEngine.isRadioPlaying(),
+                        MainActivity.PriorityRadioEngine.isRadioPlaying() ? "radio" : "scan");
                 notifyChildrenChanged(TAB_SCANNER);
+                notifyChildrenChanged(TAB_PROFILES);
             }, 250L);
         } else {
             if (headlessScannerAudioOn) {
@@ -1381,16 +1485,153 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         }
     }
 
+    // ==================== LIVE 512x512 CAR DASHBOARD ARTWORK ====================
+
+    private Bitmap getOrRenderDashboardArt(String title, String subtitle, String mode) {
+        String key = mode + "|" + title + "|" + subtitle + "|" + activeProfileName + "|" + isEffectiveScannerSoundOn();
+        if (cachedDashboardArt != null && key.equals(lastArtKey)) {
+            return cachedDashboardArt;
+        }
+        lastArtKey = key;
+
+        int bgCol = Color.parseColor("#07111F");
+        int borderCol = Color.parseColor("#38BDF8");
+        int pillBg = Color.parseColor("#0C2A45");
+        int accentCol = Color.parseColor("#38BDF8");
+        String badgeText = "◉ SCANNING";
+        if ("rx".equals(mode)) {
+            bgCol = Color.parseColor("#041C13");
+            borderCol = Color.parseColor("#10B981");
+            pillBg = Color.parseColor("#064E3B");
+            accentCol = Color.parseColor("#34D399");
+            badgeText = "● LIVE RX";
+        } else if ("radio".equals(mode)) {
+            bgCol = Color.parseColor("#171024");
+            borderCol = Color.parseColor("#F59E0B");
+            pillBg = Color.parseColor("#452708");
+            accentCol = Color.parseColor("#FBBF24");
+            badgeText = "♫ LIVE RADIO";
+        } else if ("profile".equals(mode)) {
+            bgCol = Color.parseColor("#0E1128");
+            borderCol = Color.parseColor("#818CF8");
+            pillBg = Color.parseColor("#252360");
+            accentCol = Color.parseColor("#A5B4FC");
+            badgeText = "BANK PROFILE";
+        } else if ("vpn".equals(mode)) {
+            bgCol = Color.parseColor("#1F1016");
+            borderCol = Color.parseColor("#F59E0B");
+            pillBg = Color.parseColor("#451A03");
+            accentCol = Color.parseColor("#FBBF24");
+            badgeText = "TAILSCALE VPN";
+        }
+
+        Bitmap bmp = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        // Background + rounded card frame
+        c.drawColor(bgCol);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(10f);
+        p.setColor(borderCol);
+        c.drawRoundRect(new RectF(16, 16, 496, 496), 36, 36, p);
+
+        // Top Status Pill
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(pillBg);
+        c.drawRoundRect(new RectF(96, 46, 416, 108), 31, 31, p);
+        p.setColor(accentCol);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(30f);
+        c.drawText(badgeText, 256, 88, p);
+
+        // Clean display title (strip redundant prefixes for giant readout)
+        String big = title != null ? title.trim() : "UBCD260DN";
+        if (big.startsWith("Radio: ")) big = big.substring(7).trim();
+        if (big.startsWith("Profile: ")) big = big.substring(9).trim();
+        if (big.isEmpty()) big = "PROSCAN";
+
+        // Wrap onto up to 2 lines cleanly
+        List<String> lines = new ArrayList<>();
+        if (big.length() <= 14) {
+            lines.add(big);
+        } else {
+            int sp = big.lastIndexOf(' ', 14);
+            if (sp <= 2) sp = big.indexOf(' ', 10);
+            if (sp > 2 && sp < big.length() - 1) {
+                lines.add(big.substring(0, sp).trim());
+                String rest = big.substring(sp + 1).trim();
+                lines.add(rest.length() > 16 ? rest.substring(0, 15) + "…" : rest);
+            } else {
+                lines.add(big.substring(0, 14) + "…");
+            }
+        }
+
+        p.setColor(Color.WHITE);
+        p.setTextSize(lines.size() == 1 ? (big.length() > 11 ? 46f : 56f) : 44f);
+        if (lines.size() == 1) {
+            c.drawText(lines.get(0), 256, 238, p);
+        } else {
+            c.drawText(lines.get(0), 256, 212, p);
+            c.drawText(lines.get(1), 256, 268, p);
+        }
+
+        // Subtitle / active profile readout
+        String subLine = subtitle != null ? subtitle.trim() : "";
+        if (subLine.length() > 30) subLine = subLine.substring(0, 29) + "…";
+        p.setColor(Color.parseColor("#CBD5E1"));
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
+        p.setTextSize(24f);
+        c.drawText(subLine, 256, 326, p);
+
+        // Stylized RF / Audio Spectrum Bars
+        int[] heights = "rx".equals(mode)
+                ? new int[]{42, 68, 86, 58, 92, 74, 48, 80, 62}
+                : ("radio".equals(mode)
+                ? new int[]{34, 54, 44, 68, 52, 64, 40, 56, 36}
+                : new int[]{22, 34, 28, 44, 30, 38, 24, 32, 20});
+        int barW = 24;
+        int gap = 14;
+        int totalW = heights.length * barW + (heights.length - 1) * gap;
+        int startX = (512 - totalW) / 2;
+        int baseY = 436;
+        p.setColor(accentCol);
+        for (int i = 0; i < heights.length; i++) {
+            int x = startX + i * (barW + gap);
+            c.drawRoundRect(new RectF(x, baseY - heights[i], x + barW, baseY), 6, 6, p);
+        }
+
+        // Footer bar
+        String footer = "UBCD260DN • " + (isEffectiveScannerSoundOn() ? "SCANNER ON" : "SCANNER OFF");
+        if (!activeProfileName.isEmpty()) footer = activeProfileName.toUpperCase(Locale.ROOT) + " • " + (isEffectiveScannerSoundOn() ? "AUDIO ON" : "MUTED");
+        p.setColor(Color.parseColor("#94A3B8"));
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(20f);
+        c.drawText(footer, 256, 474, p);
+
+        cachedDashboardArt = bmp;
+        return bmp;
+    }
+
     private void updateSessionDisplay(String title, String subtitle, boolean playing) {
+        updateSessionDisplay(title, subtitle, playing, lastArtMode);
+    }
+
+    private void updateSessionDisplay(String title, String subtitle, boolean playing, String artMode) {
         if (session == null) return;
         if (title != null && !title.trim().isEmpty()) lastTitle = title.trim();
         if (subtitle != null && !subtitle.trim().isEmpty()) lastSubtitle = subtitle.trim();
+        if (artMode != null && !artMode.isEmpty()) lastArtMode = artMode;
         lastPlaying = playing;
         try {
+            Bitmap art = getOrRenderDashboardArt(lastTitle, lastSubtitle, lastArtMode);
             session.setMetadata(new MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_TITLE, lastTitle)
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, lastSubtitle)
                     .putString(MediaMetadata.METADATA_KEY_ALBUM, "ProScan UBCD260DN")
+                    .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+                    .putBitmap(MediaMetadata.METADATA_KEY_ART, art)
                     .build());
 
             long actions = PlaybackState.ACTION_PLAY
@@ -1426,9 +1667,9 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             ).build());
 
             psb.addCustomAction(new PlaybackState.CustomAction.Builder(
-                    CUSTOM_CYCLE_DSP,
-                    "Cycle DSP/NR",
-                    android.R.drawable.ic_menu_manage
+                    CUSTOM_NEXT_PROFILE,
+                    "Next Profile",
+                    R.drawable.ic_auto_profiles
             ).build());
 
             session.setPlaybackState(psb.build());
@@ -1442,13 +1683,14 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             if (playingArchiveMode && archivePlayer != null) {
                 try {
                     archivePlayer.start();
-                    updateSessionDisplay(lastTitle, lastSubtitle, true);
+                    updateSessionDisplay(lastTitle, lastSubtitle, true, "rx");
                     return;
                 } catch (Exception ignored) {}
             }
             if (MainActivity.PriorityRadioEngine.isRadioPlaying()) {
                 updateSessionDisplay("Radio: " + MainActivity.PriorityRadioEngine.getActiveStationName(),
-                        headlessScannerAudioOn ? "Auto-Duck Active • Direct Scanner ON" : "Auto-Duck Active • ProScan", true);
+                        headlessScannerAudioOn ? "Auto-Duck Active • Direct Scanner ON" : "Auto-Duck Active • ProScan",
+                        true, "radio");
                 return;
             }
             String lastUrl = MainActivity.PriorityRadioEngine.getActiveStationUrl();
@@ -1471,7 +1713,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 try {
                     if (archivePlayer.isPlaying()) archivePlayer.pause();
                     MainActivity.PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
-                    updateSessionDisplay(lastTitle, "Paused • Recording", false);
+                    updateSessionDisplay(lastTitle, "Paused • Recording", false, "scan");
                     return;
                 } catch (Exception ignored) {}
             }
@@ -1483,7 +1725,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                         false,
                         "android_auto_pause"
                 );
-                updateSessionDisplay("Radio Paused", MainActivity.PriorityRadioEngine.getActiveStationName(), false);
+                updateSessionDisplay("Radio Paused", MainActivity.PriorityRadioEngine.getActiveStationName(), false, "radio");
             } else {
                 toggleScannerAudioSmart();
             }
@@ -1494,8 +1736,9 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             stopArchivePlayback(false);
             stopHeadlessScannerAudio(false);
             MainActivity.PriorityRadioEngine.stopStation();
-            updateSessionDisplay("ProScan Stopped", "Tap any station, control, or recording", false);
+            updateSessionDisplay("ProScan Stopped", "Tap Profiles, Radio, or Scanner", false, "scan");
             notifyChildrenChanged(TAB_SCANNER);
+            notifyChildrenChanged(TAB_PROFILES);
             notifyChildrenChanged(TAB_RADIO);
         }
 
@@ -1554,7 +1797,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 MainActivity.PriorityRadioEngine.stopStation();
                 updateSessionDisplay("Broadcast Radio Stopped",
                         isEffectiveScannerSoundOn() ? "Scanner Audio Active" : "Idle",
-                        isEffectiveScannerSoundOn());
+                        isEffectiveScannerSoundOn(),
+                        "scan");
                 notifyChildrenChanged(TAB_RADIO);
                 return;
             }
@@ -1572,9 +1816,11 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 int bar = payload.indexOf('|');
                 String csv = bar > 0 ? payload.substring(0, bar) : payload;
                 String name = (bar > 0 && bar + 1 < payload.length()) ? payload.substring(bar + 1) : "Profile";
+                activeProfileName = name;
+                notifyChildrenChanged(TAB_PROFILES);
                 if (MainActivity.applyBankProfileFromAuto(csv, name)) {
                     updateSessionDisplay("Profile: " + name,
-                            "Switching to Banks " + csv.replace(",", " "), lastPlaying);
+                            "Switching to Banks " + csv.replace(",", " "), lastPlaying, "profile");
                 } else {
                     applyBankProfileDirectAsync(csv, name);
                 }
@@ -1583,10 +1829,30 @@ public class ProScanAutoMediaService extends MediaBrowserService {
 
             if (mediaId.startsWith("scan:")) {
                 String act = mediaId.substring("scan:".length());
+                if ("connect_tailscale".equals(act)) {
+                    updateSessionDisplay("Connecting Tailscale...", "Starting VPN tunnel to PC ProScan", lastPlaying, "vpn");
+                    cmdExec.execute(() -> {
+                        sendTailscaleConnectBroadcast();
+                        String base = resolveProScanBaseUrl(true, true);
+                        mainHandler.post(() -> {
+                            notifyChildrenChanged(TAB_SCANNER);
+                            if (!base.isEmpty()) {
+                                updateSessionDisplay("ProScan Connected ✓", "Tailscale / Server Ready", lastPlaying, "scan");
+                                if (!isEffectiveScannerSoundOn() && !MainActivity.isScannerConnectedStatic()) {
+                                    startHeadlessScannerAudio(false);
+                                }
+                            } else {
+                                updateSessionDisplay("Tailscale VPN Off",
+                                        "Enable Always-on VPN in Android Settings", lastPlaying, "vpn");
+                            }
+                        });
+                    });
+                    return;
+                }
                 if ("toggle_duck".equals(act)) {
                     boolean next = MainActivity.PriorityRadioEngine.toggleAutoDuck(prefs);
                     MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, "sync_duck_ui");
-                    updateSessionDisplay("Auto-Duck: " + (next ? "ON" : "OFF"), lastSubtitle, lastPlaying);
+                    updateSessionDisplay("Auto-Duck: " + (next ? "ON" : "OFF"), lastSubtitle, lastPlaying, "scan");
                     notifyChildrenChanged(TAB_SCANNER);
                     return;
                 }
@@ -1596,7 +1862,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 }
                 if ("reconnect_audio".equals(act)) {
                     if (MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, act)) {
-                        updateSessionDisplay("Reconnecting Scanner...", "ProScan App", true);
+                        updateSessionDisplay("Reconnecting Scanner...", "ProScan App", true, "scan");
                     } else {
                         startHeadlessScannerAudio(true);
                     }
@@ -1604,7 +1870,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 }
                 if ("scanner_hold".equals(act)) {
                     if (MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, act)) {
-                        updateSessionDisplay("Scanner: HOLD / RESUME", lastSubtitle, lastPlaying);
+                        updateSessionDisplay("Scanner: HOLD / RESUME", lastSubtitle, lastPlaying, "scan");
                     } else {
                         executeDirectButtonAsync("ScannerButton19", "HOLD / RESUME");
                     }
@@ -1612,7 +1878,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 }
                 if ("scanner_scan".equals(act)) {
                     if (MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, act)) {
-                        updateSessionDisplay("Scanner: SCAN", lastSubtitle, lastPlaying);
+                        updateSessionDisplay("Scanner: SCAN", lastSubtitle, lastPlaying, "scan");
                     } else {
                         executeDirectButtonAsync("ScannerButton18", "SCAN");
                     }
@@ -1620,25 +1886,9 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 }
                 if ("scanner_lo".equals(act)) {
                     if (MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, act)) {
-                        updateSessionDisplay("Scanner: LOCK OUT (L/O)", lastSubtitle, lastPlaying);
+                        updateSessionDisplay("Scanner: LOCK OUT (L/O)", lastSubtitle, lastPlaying, "scan");
                     } else {
                         executeDirectButtonAsync("ScannerButton5", "LOCK OUT (L/O)");
-                    }
-                    return;
-                }
-                if ("cycle_dsp".equals(act)) {
-                    if (!MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, act)) {
-                        cycleDspPreferenceHeadless();
-                    } else {
-                        mainHandler.postDelayed(() -> notifyChildrenChanged(TAB_SCANNER), 350L);
-                    }
-                    return;
-                }
-                if ("toggle_dsp_all_off".equals(act)) {
-                    if (!MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, act)) {
-                        toggleDspAllOffHeadless();
-                    } else {
-                        mainHandler.postDelayed(() -> notifyChildrenChanged(TAB_SCANNER), 350L);
                     }
                 }
             }
@@ -1648,7 +1898,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         public void onCustomAction(String action, Bundle extras) {
             if (CUSTOM_HOLD.equals(action)) {
                 if (MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, "scanner_hold")) {
-                    updateSessionDisplay("Scanner: HOLD / RESUME", lastSubtitle, lastPlaying);
+                    updateSessionDisplay("Scanner: HOLD / RESUME", lastSubtitle, lastPlaying, "scan");
                 } else {
                     executeDirectButtonAsync("ScannerButton19", "HOLD / RESUME");
                 }
@@ -1657,12 +1907,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             } else if (CUSTOM_TS_R5.equals(action)) {
                 toggleTalksportAnd5LiveFallback();
                 notifyChildrenChanged(TAB_RADIO);
-            } else if (CUSTOM_CYCLE_DSP.equals(action)) {
-                if (!MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, "cycle_dsp")) {
-                    cycleDspPreferenceHeadless();
-                } else {
-                    mainHandler.postDelayed(() -> notifyChildrenChanged(TAB_SCANNER), 350L);
-                }
+            } else if (CUSTOM_NEXT_PROFILE.equals(action)) {
+                cycleToNextBankProfile();
             }
         }
     }
