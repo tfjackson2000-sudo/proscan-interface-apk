@@ -435,6 +435,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         private static volatile boolean isScannerRxActive = false;
         private static volatile boolean isTtsSpeaking = false;
         private static volatile boolean isWaitingForPendingTts = false;
+        private static volatile boolean isExternalFocusDucked = false;
+        private static volatile boolean isExternalFocusPaused = false;
         private static volatile boolean sessionTtsAllowed = false;
         private static volatile boolean lastVoiceReadoutEnabled = false;
         private static volatile long lastRxHeartbeatMs = 0L;
@@ -584,7 +586,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         private static synchronized void applyCurrentVolumeLocked(SharedPreferences prefs) {
             if (!isPlaying) return;
             boolean ducked = isAutoDuckEnabled(prefs) && (isScannerRxActive || isTtsSpeaking || isWaitingForPendingTts);
-            final float target = ducked ? 0.0f : getUserRadioVolumeScalar(prefs);
+            final float target;
+            if (isExternalFocusPaused || ducked) {
+                target = 0.0f;
+            } else if (isExternalFocusDucked) {
+                target = getUserRadioVolumeScalar(prefs) * 0.15f;
+            } else {
+                target = getUserRadioVolumeScalar(prefs);
+            }
             if (radioPlayer != null) {
                 try { radioPlayer.setVolume(target, target); } catch (Exception ignored) {}
             }
@@ -1001,7 +1010,30 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         }
 
+        public static void setExternalFocusDuck(final boolean ducked) {
+            synchronized (PriorityRadioEngine.class) {
+                isExternalFocusDucked = ducked;
+                applyCurrentVolumeLocked(cachedPrefs);
+            }
+        }
+
+        public static void setExternalFocusTransientMute(final boolean muted) {
+            synchronized (PriorityRadioEngine.class) {
+                isExternalFocusPaused = muted;
+                applyCurrentVolumeLocked(cachedPrefs);
+            }
+        }
+
+        public static synchronized void pauseForAudioFocusLoss() {
+            isExternalFocusDucked = false;
+            isExternalFocusPaused = false;
+            userRequestedPlay = false;
+            stopStationInternalOnly();
+        }
+
         public static synchronized void stopStation() {
+            isExternalFocusDucked = false;
+            isExternalFocusPaused = false;
             userRequestedPlay = false;
             activeStationUrl = "";
             activeStationName = "";
@@ -1344,8 +1376,24 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private final AudioManager.OnAudioFocusChangeListener scannerAudioFocusListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-            // Alarm, call, or notification finished — bounce Chromium WebAudio output sink & recover streams
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            // Another media source (e.g. car FM/DAB radio or Spotify) took permanent focus — stop radio so it never bleeds over Waze alerts
+            PriorityRadioEngine.pauseForAudioFocusLoss();
+            PriorityRadioEngine.notifyStationChanged(
+                    PriorityRadioEngine.getActiveStationUrl(),
+                    PriorityRadioEngine.getActiveStationName(),
+                    false,
+                    "audiofocus_loss"
+            );
+            syncMediaNotificationNow();
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            PriorityRadioEngine.setExternalFocusTransientMute(true);
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            PriorityRadioEngine.setExternalFocusDuck(true);
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            // Alarm, call, or Waze alert finished — restore duck & recover streams
+            PriorityRadioEngine.setExternalFocusDuck(false);
+            PriorityRadioEngine.setExternalFocusTransientMute(false);
             recoverAudioAfterInterruption("focus_gain");
         }
     };

@@ -12,6 +12,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaDescription;
 import android.media.MediaMetadata;
@@ -152,6 +153,111 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     private volatile String headlessLastChannel = "";
     private int headlessReconnectGeneration = 0;
 
+    // Android Auto AudioFocus management (prevents audio leaking over Waze when car switches to FM/DAB radio)
+    private AudioManager autoAudioManager = null;
+    private AudioFocusRequest autoAudioFocusReq = null;
+    private volatile boolean autoHasAudioFocus = false;
+    private volatile boolean autoDuckedByNav = false;
+    private volatile boolean autoMutedByTransientLoss = false;
+    private final AudioManager.OnAudioFocusChangeListener autoFocusListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            autoHasAudioFocus = false;
+            autoDuckedByNav = false;
+            autoMutedByTransientLoss = false;
+            stopArchivePlayback(false);
+            stopHeadlessScannerAudio(false);
+            MainActivity.PriorityRadioEngine.pauseForAudioFocusLoss();
+            MainActivity.PriorityRadioEngine.notifyStationChanged(
+                    MainActivity.PriorityRadioEngine.getActiveStationUrl(),
+                    MainActivity.PriorityRadioEngine.getActiveStationName(),
+                    false,
+                    "auto_focus_loss"
+            );
+            abandonAutoAudioFocus();
+            updateSessionDisplay("ProScan Paused", "Audio focus released (Car Radio / Other App)", false, "scan");
+            notifyChildrenChanged(TAB_SCANNER);
+            notifyChildrenChanged(TAB_PROFILES);
+            notifyChildrenChanged(TAB_RADIO);
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            autoMutedByTransientLoss = true;
+            MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(true);
+            applyHeadlessScannerVolume();
+            if (playingArchiveMode && archivePlayer != null) {
+                try { if (archivePlayer.isPlaying()) archivePlayer.pause(); } catch (Exception ignored) {}
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            autoDuckedByNav = true;
+            MainActivity.PriorityRadioEngine.setExternalFocusDuck(true);
+            applyHeadlessScannerVolume();
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            autoHasAudioFocus = true;
+            autoDuckedByNav = false;
+            autoMutedByTransientLoss = false;
+            MainActivity.PriorityRadioEngine.setExternalFocusDuck(false);
+            MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(false);
+            applyHeadlessScannerVolume();
+            if (playingArchiveMode && archivePlayer != null) {
+                try { if (!archivePlayer.isPlaying()) archivePlayer.start(); } catch (Exception ignored) {}
+            }
+        }
+    };
+
+    private boolean requestAutoAudioFocus() {
+        try {
+            if (autoAudioManager == null) {
+                autoAudioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (autoAudioManager == null) return true;
+            int res;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (autoAudioFocusReq == null) {
+                    autoAudioFocusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                    .build())
+                            .setAcceptsDelayedFocusGain(false)
+                            .setWillPauseWhenDucked(false)
+                            .setOnAudioFocusChangeListener(autoFocusListener, mainHandler)
+                            .build();
+                }
+                res = autoAudioManager.requestAudioFocus(autoAudioFocusReq);
+            } else {
+                res = autoAudioManager.requestAudioFocus(autoFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            }
+            autoHasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+            if (autoHasAudioFocus) {
+                autoDuckedByNav = false;
+                autoMutedByTransientLoss = false;
+                MainActivity.PriorityRadioEngine.setExternalFocusDuck(false);
+                MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(false);
+            }
+            return autoHasAudioFocus;
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
+    private void abandonAutoAudioFocus() {
+        autoHasAudioFocus = false;
+        try {
+            if (autoAudioManager != null) {
+                if (Build.VERSION.SDK_INT >= 26 && autoAudioFocusReq != null) {
+                    autoAudioManager.abandonAudioFocusRequest(autoAudioFocusReq);
+                } else {
+                    autoAudioManager.abandonAudioFocus(autoFocusListener);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void applyHeadlessScannerVolume() {
+        MediaPlayer mp = headlessScannerPlayer;
+        if (mp == null) return;
+        float vol = autoMutedByTransientLoss ? 0.0f : (autoDuckedByNav ? 0.18f : 1.0f);
+        try { mp.setVolume(vol, vol); } catch (Exception ignored) {}
+    }
+
     private static final class RadioEntry {
         final String name;
         final String url;
@@ -248,6 +354,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         sInstance = null;
         stopHeadlessScannerAudio(false);
         stopArchivePlayback(false);
+        abandonAutoAudioFocus();
         try {
             if (session != null) {
                 session.setActive(false);
@@ -1036,6 +1143,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
 
     private void startHeadlessScannerAudio(final boolean forceReprobe) {
         stopArchivePlayback(false);
+        requestAutoAudioFocus();
         headlessScannerAudioOn = true;
         final int gen = ++headlessReconnectGeneration;
 
@@ -1092,6 +1200,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                             return;
                         }
                         try {
+                            applyHeadlessScannerVolume();
                             p.start();
                             startRxMetadataPoller(activeBase);
                             boolean radOn = MainActivity.PriorityRadioEngine.isRadioPlaying();
@@ -1342,6 +1451,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             target = cachedRecordings.get(idx);
         }
         stopArchivePlayback(false);
+        requestAutoAudioFocus();
         activeArchiveIdx = idx;
         playingArchiveMode = true;
         MainActivity.PriorityRadioEngine.onTtsSpeechStateChanged(prefs, true);
@@ -1404,6 +1514,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
 
     private void playRadioStation(final String url, final String name) {
         stopArchivePlayback(false);
+        requestAutoAudioFocus();
         MainActivity.PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
         MainActivity.PriorityRadioEngine.onScannerRxStateChanged(prefs, false, false, 0);
         MainActivity.PriorityRadioEngine.startStation(
@@ -1717,15 +1828,28 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                     return;
                 } catch (Exception ignored) {}
             }
-            if (MainActivity.PriorityRadioEngine.isRadioPlaying()) {
-                MainActivity.PriorityRadioEngine.togglePause(prefs);
+            boolean hadRadio = MainActivity.PriorityRadioEngine.isRadioPlaying()
+                    || MainActivity.PriorityRadioEngine.isUserRequestedPlay();
+            if (hadRadio) {
+                String stName = MainActivity.PriorityRadioEngine.getActiveStationName();
+                MainActivity.PriorityRadioEngine.pauseForAudioFocusLoss();
                 MainActivity.PriorityRadioEngine.notifyStationChanged(
                         MainActivity.PriorityRadioEngine.getActiveStationUrl(),
-                        MainActivity.PriorityRadioEngine.getActiveStationName(),
+                        stName,
                         false,
                         "android_auto_pause"
                 );
-                updateSessionDisplay("Radio Paused", MainActivity.PriorityRadioEngine.getActiveStationName(), false, "radio");
+                if (headlessScannerAudioOn) {
+                    stopHeadlessScannerAudio(false);
+                }
+                abandonAutoAudioFocus();
+                updateSessionDisplay("Radio Paused", stName.isEmpty() ? "Tap Play to resume" : stName, false, "radio");
+                notifyChildrenChanged(TAB_RADIO);
+                notifyChildrenChanged(TAB_SCANNER);
+                notifyChildrenChanged(TAB_PROFILES);
+            } else if (headlessScannerAudioOn) {
+                stopHeadlessScannerAudio(true);
+                abandonAutoAudioFocus();
             } else {
                 toggleScannerAudioSmart();
             }
@@ -1736,6 +1860,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             stopArchivePlayback(false);
             stopHeadlessScannerAudio(false);
             MainActivity.PriorityRadioEngine.stopStation();
+            abandonAutoAudioFocus();
             updateSessionDisplay("ProScan Stopped", "Tap Profiles, Radio, or Scanner", false, "scan");
             notifyChildrenChanged(TAB_SCANNER);
             notifyChildrenChanged(TAB_PROFILES);
