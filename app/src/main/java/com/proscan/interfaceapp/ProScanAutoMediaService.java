@@ -153,51 +153,89 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     private volatile String headlessLastChannel = "";
     private int headlessReconnectGeneration = 0;
 
+    private static final class RadioEntry {
+        final String name;
+        final String url;
+        RadioEntry(String name, String url) { this.name = name; this.url = url; }
+    }
+
+    private static final class ArchiveEntry {
+        final String fileId;
+        final String title;
+        final String subtitle;
+        final String playUrl;
+        ArchiveEntry(String fileId, String title, String subtitle, String playUrl) {
+            this.fileId = fileId;
+            this.title = title;
+            this.subtitle = subtitle;
+            this.playUrl = playUrl;
+        }
+    }
+
+    private static final class LcdBankSnapshot {
+        final boolean ok;
+        final String metadata;
+        final Map<String, String> states;
+        LcdBankSnapshot(boolean ok, String metadata, Map<String, String> states) {
+            this.ok = ok;
+            this.metadata = metadata != null ? metadata : "";
+            this.states = states;
+        }
+    }
+
+    private final List<ArchiveEntry> cachedRecordings = new ArrayList<>();
+    private MediaPlayer archivePlayer = null;
+    private int activeArchiveIdx = -1;
+    private boolean playingArchiveMode = false;
+
     // Android Auto AudioFocus management (prevents audio leaking over Waze when car switches to FM/DAB radio)
     private AudioManager autoAudioManager = null;
     private AudioFocusRequest autoAudioFocusReq = null;
     private volatile boolean autoHasAudioFocus = false;
     private volatile boolean autoDuckedByNav = false;
     private volatile boolean autoMutedByTransientLoss = false;
-    private final AudioManager.OnAudioFocusChangeListener autoFocusListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-            autoHasAudioFocus = false;
-            autoDuckedByNav = false;
-            autoMutedByTransientLoss = false;
-            stopArchivePlayback(false);
-            stopHeadlessScannerAudio(false);
-            MainActivity.PriorityRadioEngine.pauseForAudioFocusLoss();
-            MainActivity.PriorityRadioEngine.notifyStationChanged(
-                    MainActivity.PriorityRadioEngine.getActiveStationUrl(),
-                    MainActivity.PriorityRadioEngine.getActiveStationName(),
-                    false,
-                    "auto_focus_loss"
-            );
-            abandonAutoAudioFocus();
-            updateSessionDisplay("ProScan Paused", "Audio focus released (Car Radio / Other App)", false, "scan");
-            notifyChildrenChanged(TAB_SCANNER);
-            notifyChildrenChanged(TAB_PROFILES);
-            notifyChildrenChanged(TAB_RADIO);
-        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            autoMutedByTransientLoss = true;
-            MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(true);
-            applyHeadlessScannerVolume();
-            if (playingArchiveMode && archivePlayer != null) {
-                try { if (archivePlayer.isPlaying()) archivePlayer.pause(); } catch (Exception ignored) {}
-            }
-        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-            autoDuckedByNav = true;
-            MainActivity.PriorityRadioEngine.setExternalFocusDuck(true);
-            applyHeadlessScannerVolume();
-        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-            autoHasAudioFocus = true;
-            autoDuckedByNav = false;
-            autoMutedByTransientLoss = false;
-            MainActivity.PriorityRadioEngine.setExternalFocusDuck(false);
-            MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(false);
-            applyHeadlessScannerVolume();
-            if (playingArchiveMode && archivePlayer != null) {
-                try { if (!archivePlayer.isPlaying()) archivePlayer.start(); } catch (Exception ignored) {}
+    private final AudioManager.OnAudioFocusChangeListener autoFocusListener = new AudioManager.OnAudioFocusChangeListener() {
+        @Override
+        public void onAudioFocusChange(int focusChange) {
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                autoHasAudioFocus = false;
+                autoDuckedByNav = false;
+                autoMutedByTransientLoss = false;
+                stopArchivePlayback(false);
+                stopHeadlessScannerAudio(false);
+                MainActivity.PriorityRadioEngine.pauseForAudioFocusLoss();
+                MainActivity.PriorityRadioEngine.notifyStationChanged(
+                        MainActivity.PriorityRadioEngine.getActiveStationUrl(),
+                        MainActivity.PriorityRadioEngine.getActiveStationName(),
+                        false,
+                        "auto_focus_loss"
+                );
+                abandonAutoAudioFocus();
+                updateSessionDisplay("ProScan Paused", "Audio focus released (Car Radio / Other App)", false, "scan");
+                notifyChildrenChanged(TAB_SCANNER);
+                notifyChildrenChanged(TAB_PROFILES);
+                notifyChildrenChanged(TAB_RADIO);
+            } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                autoMutedByTransientLoss = true;
+                MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(true);
+                applyHeadlessScannerVolume();
+                if (playingArchiveMode && archivePlayer != null) {
+                    try { if (archivePlayer.isPlaying()) archivePlayer.pause(); } catch (Exception ignored) {}
+                }
+            } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                autoDuckedByNav = true;
+                MainActivity.PriorityRadioEngine.setExternalFocusDuck(true);
+                applyHeadlessScannerVolume();
+            } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+                autoHasAudioFocus = true;
+                autoDuckedByNav = false;
+                autoMutedByTransientLoss = false;
+                MainActivity.PriorityRadioEngine.setExternalFocusDuck(false);
+                MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(false);
+                applyHeadlessScannerVolume();
+                if (playingArchiveMode && archivePlayer != null) {
+                    try { if (!archivePlayer.isPlaying()) archivePlayer.start(); } catch (Exception ignored) {}
+                }
             }
         }
     };
@@ -257,41 +295,6 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         float vol = autoMutedByTransientLoss ? 0.0f : (autoDuckedByNav ? 0.18f : 1.0f);
         try { mp.setVolume(vol, vol); } catch (Exception ignored) {}
     }
-
-    private static final class RadioEntry {
-        final String name;
-        final String url;
-        RadioEntry(String name, String url) { this.name = name; this.url = url; }
-    }
-
-    private static final class ArchiveEntry {
-        final String fileId;
-        final String title;
-        final String subtitle;
-        final String playUrl;
-        ArchiveEntry(String fileId, String title, String subtitle, String playUrl) {
-            this.fileId = fileId;
-            this.title = title;
-            this.subtitle = subtitle;
-            this.playUrl = playUrl;
-        }
-    }
-
-    private static final class LcdBankSnapshot {
-        final boolean ok;
-        final String metadata;
-        final Map<String, String> states;
-        LcdBankSnapshot(boolean ok, String metadata, Map<String, String> states) {
-            this.ok = ok;
-            this.metadata = metadata != null ? metadata : "";
-            this.states = states;
-        }
-    }
-
-    private final List<ArchiveEntry> cachedRecordings = new ArrayList<>();
-    private MediaPlayer archivePlayer = null;
-    private int activeArchiveIdx = -1;
-    private boolean playingArchiveMode = false;
 
     public static void syncExternalMetadata(final String title, final String subtitle, final boolean playing) {
         final ProScanAutoMediaService inst = sInstance;
