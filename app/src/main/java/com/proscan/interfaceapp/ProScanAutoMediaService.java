@@ -191,6 +191,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     private volatile boolean autoDuckedByNav = false;
     private volatile boolean autoMutedByTransientLoss = false;
     private volatile boolean userInteractedInAutoSession = false;
+    private volatile boolean lastRootWasForegroundBrowse = false;
+    private volatile boolean autoLaunchAllTriggered = false;
 
     public static boolean isAnyAutoAudioActive() {
         ProScanAutoMediaService inst = sInstance;
@@ -340,11 +342,74 @@ public class ProScanAutoMediaService extends MediaBrowserService {
 
     @Override
     public BrowserRoot onGetRoot(String clientPackageName, int clientUid, Bundle rootHints) {
+        boolean isBgHint = rootHints != null
+                && (rootHints.getBoolean("android.service.media.extra.RECENT", false)
+                || rootHints.getBoolean("android.service.media.extra.SUGGESTED", false));
+        lastRootWasForegroundBrowse = !isBgHint;
         Bundle extras = new Bundle();
         extras.putBoolean(CONTENT_STYLE_SUPPORTED, true);
         extras.putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST);
         extras.putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST);
         return new BrowserRoot(ROOT_ID, extras);
+    }
+
+    private boolean isOtherAppPlayingMusic() {
+        try {
+            if (isEffectiveScannerSoundOn() || MainActivity.PriorityRadioEngine.isRadioPlaying() || playingArchiveMode) {
+                return false;
+            }
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            return am != null && am.isMusicActive();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private String[] findAllBanksProfile() {
+        List<String[]> profiles = loadBankProfiles();
+        for (String[] p : profiles) {
+            if (p == null || p.length < 2) continue;
+            String nm = p[0] != null ? p[0].trim().toLowerCase(Locale.ROOT) : "";
+            Set<String> set = new HashSet<>();
+            for (String b : p[1].split(",")) {
+                String t = b.trim();
+                if (BANK_BUTTONS.containsKey(t)) set.add(t);
+            }
+            if (set.size() == 10 || nm.equals("all") || nm.startsWith("all ")) {
+                return new String[]{p[0], "1,2,3,4,5,6,7,8,9,0"};
+            }
+        }
+        return new String[]{"ALL BANKS", "1,2,3,4,5,6,7,8,9,0"};
+    }
+
+    private void maybeAutoLaunchAllProfileAndScan() {
+        if (autoLaunchAllTriggered) return;
+        if (!lastRootWasForegroundBrowse) return;
+        if (isOtherAppPlayingMusic()) return;
+        autoLaunchAllTriggered = true;
+        userInteractedInAutoSession = true;
+
+        final String[] allProf = findAllBanksProfile();
+        final String allName = allProf[0];
+        final String allCsv = allProf[1];
+        activeProfileName = allName;
+
+        mainHandler.post(() -> {
+            if (isOtherAppPlayingMusic()) {
+                autoLaunchAllTriggered = false;
+                return;
+            }
+            notifyChildrenChanged(TAB_PROFILES);
+            if (MainActivity.applyBankProfileFromAuto(allCsv, allName)) {
+                updateSessionDisplay("Profile: " + allName, "All Banks • Starting Scan...", true, "profile");
+                if (!MainActivity.isScannerSoundOn() && !MainActivity.PriorityRadioEngine.isRadioPlaying()) {
+                    MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, "toggle_scanner_audio");
+                }
+                mainHandler.postDelayed(() -> MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, "scanner_scan"), 900L);
+            } else {
+                applyBankProfileDirectAsync(allCsv, allName, true);
+            }
+        });
     }
 
     private Uri resIconUri(int resId) {
@@ -364,6 +429,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         }
 
         if (TAB_PROFILES.equals(parentId)) {
+            maybeAutoLaunchAllProfileAndScan();
             List<MediaBrowser.MediaItem> items = new ArrayList<>();
             List<String[]> profiles = loadBankProfiles();
             for (int i = 0; i < profiles.size(); i++) {
@@ -418,6 +484,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         }
 
         if (TAB_SCANNER.equals(parentId)) {
+            maybeAutoLaunchAllProfileAndScan();
             List<MediaBrowser.MediaItem> items = new ArrayList<>();
             boolean sndOn = isEffectiveScannerSoundOn();
             boolean duckOn = MainActivity.PriorityRadioEngine.isAutoDuckEnabled(prefs);
@@ -1003,6 +1070,10 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     }
 
     private void applyBankProfileDirectAsync(final String banksCsv, final String profileName) {
+        applyBankProfileDirectAsync(banksCsv, profileName, false);
+    }
+
+    private void applyBankProfileDirectAsync(final String banksCsv, final String profileName, final boolean startScannerAudioAfter) {
         if (bankProfileBusy) {
             updateSessionDisplay("Profile Busy", "Wait for bank switch to finish", lastPlaying, "profile");
             return;
@@ -1101,18 +1172,29 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                     }
                 }
 
+                if (startScannerAudioAfter) {
+                    ensureScanningModeDirect(base);
+                }
                 if (finalActiveStr.isEmpty()) {
                     StringBuilder sb = new StringBuilder();
                     for (String bk : BANK_ORDER) if (targetSet.contains(bk)) sb.append(bk);
                     finalActiveStr = sb.toString();
                 }
                 final String resultBanks = finalActiveStr;
-                mainHandler.post(() -> updateSessionDisplay(
-                        "Profile: " + profileName + " ✓",
-                        "Active Banks: " + resultBanks,
-                        isEffectiveScannerSoundOn() || MainActivity.PriorityRadioEngine.isRadioPlaying(),
-                        "profile"
-                ));
+                mainHandler.post(() -> {
+                    updateSessionDisplay(
+                            "Profile: " + profileName + " ✓",
+                            "Active Banks: " + resultBanks,
+                            isEffectiveScannerSoundOn() || MainActivity.PriorityRadioEngine.isRadioPlaying(),
+                            "profile"
+                    );
+                    if (startScannerAudioAfter
+                            && !isEffectiveScannerSoundOn()
+                            && !MainActivity.isScannerConnectedStatic()
+                            && !isOtherAppPlayingMusic()) {
+                        startHeadlessScannerAudio(false);
+                    }
+                });
             } catch (Exception e) {
                 mainHandler.post(() -> updateSessionDisplay("Profile Error", profileName, lastPlaying, "vpn"));
             } finally {
