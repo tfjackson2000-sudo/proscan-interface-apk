@@ -250,6 +250,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void speakPriorityAnnouncement(final String cleanText) {
         if (cleanText == null || cleanText.isEmpty()) return;
         PriorityRadioEngine.onTtsSpeechStateChanged(prefs, true);
+        if (ttsInitFailed) {
+            speakViaServerTtsFallback(cleanText, true);
+            return;
+        }
         if (tts == null || !ttsReady) {
             initTTS();
             mainHandler.postDelayed(() -> speakPriorityDirect(cleanText), 900L);
@@ -261,12 +265,15 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void speakPriorityDirect(final String cleanText) {
         final String uttId = "proscan_radio_tts_" + System.currentTimeMillis();
         activeTtsUtteranceId = uttId;
+        activeTtsFallbackText = cleanText;
+        activeTtsFallbackToggle = true;
         int result = TextToSpeech.ERROR;
         try {
-            if (tts != null) {
+            if (tts != null && ttsReady) {
                 if (Build.VERSION.SDK_INT >= 21) {
                     Bundle params = new Bundle();
                     params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, getSavedTtsVolume(prefs));
+                    params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
                     result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, uttId);
                 } else {
                     result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null);
@@ -276,7 +283,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             result = TextToSpeech.ERROR;
         }
         if (result != TextToSpeech.SUCCESS) {
-            PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+            speakViaServerTtsFallback(cleanText, true);
         } else {
             mainHandler.postDelayed(() -> {
                 if (uttId.equals(activeTtsUtteranceId) && (tts == null || !tts.isSpeaking())) {
@@ -1181,7 +1188,11 @@ public class MainActivity extends Activity implements SensorEventListener {
     private String activeServerUrl = "";
     private TextToSpeech tts = null;
     private volatile boolean ttsReady = false;
+    private volatile boolean ttsInitFailed = false;
     private volatile String activeTtsUtteranceId = "";
+    private volatile String activeTtsFallbackText = "";
+    private volatile boolean activeTtsFallbackToggle = false;
+    private MediaPlayer serverTtsPlayer = null;
 
     private String lastSpokenText = "";
     private long lastSpokenTimestamp = 0;
@@ -1663,21 +1674,141 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
             }
             if (!applied) {
-                engine.setLanguage(Locale.UK);
+                int r = engine.setLanguage(Locale.UK);
+                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    r = engine.setLanguage(Locale.US);
+                }
+                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    r = engine.setLanguage(Locale.ENGLISH);
+                }
+                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.setLanguage(Locale.getDefault());
+                }
             }
         } catch (Exception ignored) {
-            try { engine.setLanguage(Locale.UK); } catch (Exception ignored2) {}
+            try { engine.setLanguage(Locale.getDefault()); } catch (Exception ignored2) {}
         }
     }
 
+    private synchronized void stopServerTtsPlayer() {
+        if (serverTtsPlayer != null) {
+            try { serverTtsPlayer.stop(); } catch (Exception ignored) {}
+            try { serverTtsPlayer.reset(); } catch (Exception ignored) {}
+            try { serverTtsPlayer.release(); } catch (Exception ignored) {}
+            serverTtsPlayer = null;
+        }
+    }
+
+    private void speakViaServerTtsFallback(final String cleanText, final boolean isToggleConfirm) {
+        if (cleanText == null || cleanText.trim().isEmpty()) {
+            PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+            return;
+        }
+        if (!isToggleConfirm && PriorityRadioEngine.isScannerCurrentlyReceiving()) {
+            PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+            return;
+        }
+        final String hostIp = resolveStatsApiHost();
+        if (hostIp == null || hostIp.isEmpty()) {
+            PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+            return;
+        }
+        final float rate = (prefs != null) ? prefs.getFloat("tts_speech_rate", 1.05f) : 1.05f;
+        final int sapiRate = Math.max(-4, Math.min(5, Math.round((rate - 1.0f) * 6.0f)));
+        final float vol = getSavedTtsVolume(prefs);
+        final String ttsUrl;
+        try {
+            ttsUrl = "http://" + hostIp + ":5055/api/tts?text="
+                    + java.net.URLEncoder.encode(cleanText.trim(), "UTF-8")
+                    + "&rate=" + sapiRate;
+        } catch (Exception e) {
+            PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+            return;
+        }
+        mainHandler.post(() -> {
+            if (!isToggleConfirm && PriorityRadioEngine.isScannerCurrentlyReceiving()) {
+                PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+                return;
+            }
+            stopServerTtsPlayer();
+            final String fbId = "proscan_server_tts_" + System.currentTimeMillis();
+            activeTtsUtteranceId = fbId;
+            try {
+                final MediaPlayer mp = new MediaPlayer();
+                serverTtsPlayer = mp;
+                if (Build.VERSION.SDK_INT >= 21) {
+                    mp.setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build());
+                } else {
+                    mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                }
+                mp.setVolume(vol, vol);
+                mp.setOnPreparedListener(player -> {
+                    if (player != serverTtsPlayer) {
+                        try { player.release(); } catch (Exception ignored) {}
+                        return;
+                    }
+                    if (!isToggleConfirm && PriorityRadioEngine.isScannerCurrentlyReceiving()) {
+                        stopServerTtsPlayer();
+                        PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+                        return;
+                    }
+                    try {
+                        player.start();
+                    } catch (Exception e) {
+                        stopServerTtsPlayer();
+                        PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+                    }
+                });
+                mp.setOnCompletionListener(player -> {
+                    if (player == serverTtsPlayer) stopServerTtsPlayer();
+                    if (fbId.equals(activeTtsUtteranceId)) {
+                        PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+                    }
+                });
+                mp.setOnErrorListener((player, what, extra) -> {
+                    if (player == serverTtsPlayer) stopServerTtsPlayer();
+                    if (fbId.equals(activeTtsUtteranceId)) {
+                        PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+                    }
+                    return true;
+                });
+                mp.setDataSource(ttsUrl);
+                mp.prepareAsync();
+                mainHandler.postDelayed(() -> {
+                    if (fbId.equals(activeTtsUtteranceId) && serverTtsPlayer == mp) {
+                        try {
+                            if (!mp.isPlaying()) {
+                                stopServerTtsPlayer();
+                                PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }, 6500L);
+            } catch (Exception e) {
+                stopServerTtsPlayer();
+                PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+            }
+        });
+    }
+
     private synchronized void initTTS() {
+        initTTSWithEngine(null, 0);
+    }
+
+    private synchronized void initTTSWithEngine(final String explicitEnginePkg, final int fallbackIdx) {
         try {
             if (tts != null) {
                 try { tts.stop(); tts.shutdown(); } catch (Exception ignored) {}
                 tts = null;
             }
             ttsReady = false;
-            tts = new TextToSpeech(getApplicationContext(), status -> {
+            if (explicitEnginePkg == null && fallbackIdx == 0) {
+                ttsInitFailed = false;
+            }
+            TextToSpeech.OnInitListener listener = status -> {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
                     applySavedTtsVoiceToEngine(tts, prefs);
                     if (Build.VERSION.SDK_INT >= 21) {
@@ -1702,7 +1833,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                         @Override
                         public void onError(String utteranceId) {
                             if (utteranceId == null || utteranceId.equals(activeTtsUtteranceId)) {
-                                PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+                                final String fbText = activeTtsFallbackText;
+                                final boolean fbToggle = activeTtsFallbackToggle;
+                                if (fbText != null && !fbText.isEmpty() && isTelevisionDevice()) {
+                                    ttsInitFailed = true;
+                                    speakViaServerTtsFallback(fbText, fbToggle);
+                                } else {
+                                    PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
+                                }
                             }
                         }
 
@@ -1714,9 +1852,40 @@ public class MainActivity extends Activity implements SensorEventListener {
                         }
                     });
                     ttsReady = true;
+                    ttsInitFailed = false;
+                } else {
+                    // Default TTS failed — discover installed engines (e.g. Amazon IVONA / Fire OS TTS / Pico / Google)
+                    try {
+                        java.util.List<android.content.pm.ResolveInfo> services = getPackageManager()
+                                .queryIntentServices(new Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0);
+                        java.util.List<String> pkgs = new java.util.ArrayList<>();
+                        if (services != null) {
+                            for (android.content.pm.ResolveInfo ri : services) {
+                                if (ri != null && ri.serviceInfo != null && ri.serviceInfo.packageName != null) {
+                                    String pkg = ri.serviceInfo.packageName;
+                                    if (!pkgs.contains(pkg)) pkgs.add(pkg);
+                                }
+                            }
+                        }
+                        if (fallbackIdx < pkgs.size()) {
+                            final String nextPkg = pkgs.get(fallbackIdx);
+                            mainHandler.post(() -> initTTSWithEngine(nextPkg, fallbackIdx + 1));
+                            return;
+                        }
+                    } catch (Exception ignored) {}
+                    ttsReady = false;
+                    ttsInitFailed = true;
                 }
-            });
-        } catch (Exception ignored) {}
+            };
+            if (explicitEnginePkg != null && !explicitEnginePkg.isEmpty()) {
+                tts = new TextToSpeech(getApplicationContext(), listener, explicitEnginePkg);
+            } else {
+                tts = new TextToSpeech(getApplicationContext(), listener);
+            }
+        } catch (Exception ignored) {
+            ttsReady = false;
+            ttsInitFailed = true;
+        }
     }
 
     private void forceStopScannerOnHeadphoneDisconnect() {
@@ -3616,6 +3785,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                             tts.stop();
                         }
                     } catch (Exception ignored) {}
+                    stopServerTtsPlayer();
                 });
             } else {
                 lastRxEndedMs = System.currentTimeMillis();
@@ -3672,6 +3842,10 @@ public class MainActivity extends Activity implements SensorEventListener {
 
                 PriorityRadioEngine.onTtsSpeechStateChanged(prefs, true);
 
+                if (ttsInitFailed) {
+                    speakViaServerTtsFallback(cleanText, isToggleConfirm);
+                    return;
+                }
                 if (tts == null || !ttsReady) {
                     initTTS();
                     mainHandler.postDelayed(() -> speakDirect(cleanText, isToggleConfirm), 900);
@@ -3686,13 +3860,21 @@ public class MainActivity extends Activity implements SensorEventListener {
                 PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
                 return;
             }
+            if (ttsInitFailed || tts == null || !ttsReady) {
+                speakViaServerTtsFallback(cleanText, isToggleConfirm);
+                return;
+            }
+            stopServerTtsPlayer();
             int result = TextToSpeech.ERROR;
             final String uttId = "proscan_tts_" + System.currentTimeMillis();
             activeTtsUtteranceId = uttId;
+            activeTtsFallbackText = cleanText;
+            activeTtsFallbackToggle = isToggleConfirm;
             try {
                 if (Build.VERSION.SDK_INT >= 21) {
                     Bundle params = new Bundle();
                     params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, getSavedTtsVolume(prefs));
+                    params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
                     result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, uttId);
                 } else {
                     result = tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null);
@@ -3708,26 +3890,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             }, 4200);
 
             if (result != TextToSpeech.SUCCESS) {
-                initTTS();
-                mainHandler.postDelayed(() -> {
-                    if (!isToggleConfirm && PriorityRadioEngine.isScannerCurrentlyReceiving()) {
-                        PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
-                        return;
-                    }
-                    if (tts != null && ttsReady) {
-                        final String retryId = "proscan_tts_retry_" + System.currentTimeMillis();
-                        activeTtsUtteranceId = retryId;
-                        if (Build.VERSION.SDK_INT >= 21) {
-                            Bundle params = new Bundle();
-                            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, getSavedTtsVolume(prefs));
-                            tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, retryId);
-                        } else {
-                            tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null);
-                        }
-                    } else {
-                        PriorityRadioEngine.onTtsSpeechStateChanged(prefs, false);
-                    }
-                }, 1000);
+                speakViaServerTtsFallback(cleanText, isToggleConfirm);
             }
         }
 
@@ -4100,6 +4263,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         } catch (Exception ignored) {}
         try { if (tts != null) { tts.stop(); tts.shutdown(); } } catch (Exception ignored) {}
+        stopServerTtsPlayer();
         stopPostRxPollLoop();
         boolean shouldDisconnectTs = (usedTailscaleThisSession || "TAILSCALE".equals(getConnectionModeLabel())) && isVpnActive();
         try { if (webView != null) { webView.loadUrl("about:blank"); webView.stopLoading(); webView.destroy(); } } catch (Exception ignored) {}
