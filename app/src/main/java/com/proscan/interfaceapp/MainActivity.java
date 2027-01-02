@@ -6378,70 +6378,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("      }\n");
         js.append("      window.__syncThemeInMem();\n");
         js.append("    }\n");
-        js.append("    if (!window.__tvRemoteNavInstalled) {\n");
-        js.append("      window.__tvRemoteNavInstalled = true;\n");
-        js.append("      var tvSt = document.createElement('style');\n");
-        js.append("      tvSt.textContent = '.tv-dpad-focus{outline:3px solid #38bdf8!important;outline-offset:2px!important;box-shadow:0 0 14px rgba(56,189,248,0.88)!important;position:relative;z-index:9999!important;}';\n");
-        js.append("      document.head.appendChild(tvSt);\n");
-        js.append("      window.__tvFocusEl = null;\n");
-        js.append("      window.__onTvRemoteKey = function(act) {\n");
-        js.append("        try {\n");
-        js.append("          var root = document.getElementById('custom-scanner-ui') || document.body;\n");
-        js.append("          var all = Array.prototype.slice.call(root.querySelectorAll('button, input[type=\"button\"], input[type=\"submit\"]'));\n");
-        js.append("          var vis = all.filter(function(el) {\n");
-        js.append("            if (!el || el.disabled) return false;\n");
-        js.append("            var cs = getComputedStyle(el);\n");
-        js.append("            if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) return false;\n");
-        js.append("            var r = el.getBoundingClientRect();\n");
-        js.append("            return r.width > 8 && r.height > 8 && r.bottom > 0 && r.right > 0;\n");
-        js.append("          });\n");
-        js.append("          if (!vis.length) return;\n");
-        js.append("          var cur = window.__tvFocusEl;\n");
-        js.append("          if (!cur || vis.indexOf(cur) === -1) cur = null;\n");
-        js.append("          function setFocus(el) {\n");
-        js.append("            if (window.__tvFocusEl) window.__tvFocusEl.classList.remove('tv-dpad-focus');\n");
-        js.append("            window.__tvFocusEl = el;\n");
-        js.append("            if (el) {\n");
-        js.append("              el.classList.add('tv-dpad-focus');\n");
-        js.append("              try { el.scrollIntoView({block:'nearest', inline:'nearest'}); } catch(e) {}\n");
-        js.append("            }\n");
-        js.append("          }\n");
-        js.append("          if (act === 'ok') {\n");
-        js.append("            if (!cur) { setFocus(vis[0]); return; }\n");
-        js.append("            cur.click();\n");
-        js.append("            return;\n");
-        js.append("          }\n");
-        js.append("          if (!cur) { setFocus(vis[0]); return; }\n");
-        js.append("          var cr = cur.getBoundingClientRect();\n");
-        js.append("          var cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;\n");
-        js.append("          var best = null, bestScore = 1e12;\n");
-        js.append("          for (var i = 0; i < vis.length; i++) {\n");
-        js.append("            var el = vis[i]; if (el === cur) continue;\n");
-        js.append("            var r = el.getBoundingClientRect();\n");
-        js.append("            var ex = r.left + r.width / 2, ey = r.top + r.height / 2;\n");
-        js.append("            var dx = ex - cx, dy = ey - cy;\n");
-        js.append("            var primary = 0, cross = 0;\n");
-        js.append("            if (act === 'right') { if (dx <= 6) continue; primary = dx; cross = Math.abs(dy); }\n");
-        js.append("            else if (act === 'left') { if (dx >= -6) continue; primary = -dx; cross = Math.abs(dy); }\n");
-        js.append("            else if (act === 'down') { if (dy <= 6) continue; primary = dy; cross = Math.abs(dx); }\n");
-        js.append("            else if (act === 'up') { if (dy >= -6) continue; primary = -dy; cross = Math.abs(dx); }\n");
-        js.append("            else continue;\n");
-        js.append("            var sc = primary + cross * 2.6;\n");
-        js.append("            if (sc < bestScore) { bestScore = sc; best = el; }\n");
-        js.append("          }\n");
-        js.append("          if (!best) {\n");
-        js.append("            var idx = vis.indexOf(cur);\n");
-        js.append("            var step = (act === 'right' || act === 'down') ? 1 : -1;\n");
-        js.append("            best = vis[(idx + step + vis.length) % vis.length];\n");
-        js.append("          }\n");
-        js.append("          if (best) setFocus(best);\n");
-        js.append("        } catch(e) {}\n");
-        js.append("      };\n");
-        js.append("    }\n");
         js.append("  } catch (e) {}\n");
         js.append("})();");
 
         webView.evaluateJavascript(js.toString(), null);
+        if (isTelevisionDevice()) {
+            mainHandler.postDelayed(() -> dispatchJsRemoteKey("init"), 650L);
+        }
     }
 
     private String normalizeUrl(String raw) {
@@ -8764,6 +8707,17 @@ public class MainActivity extends Activity implements SensorEventListener {
         int ph = (int) (14 * d);
         int pv = (int) (11 * d);
         btn.setPadding(ph, pv, ph, pv);
+        btn.setFocusable(true);
+        btn.setOnFocusChangeListener((v, hasFocus) -> {
+            GradientDrawable cur = new GradientDrawable();
+            cur.setColor(hasFocus ? Color.parseColor("#0C4A6E") : bgColor);
+            cur.setCornerRadius(8 * d);
+            cur.setStroke((int) Math.max(2, (hasFocus ? 3.5f : 1.5f) * d),
+                    hasFocus ? Color.parseColor("#FACC15") : strokeColor);
+            v.setBackground(cur);
+            v.setScaleX(hasFocus ? 1.04f : 1.0f);
+            v.setScaleY(hasFocus ? 1.04f : 1.0f);
+        });
         return btn;
     }
 
@@ -9231,9 +9185,111 @@ public class MainActivity extends Activity implements SensorEventListener {
         return false;
     }
 
+    private String buildTvRemoteNavInstallJs() {
+        return "(function(){"
+                + "if(window.__tvNavV2)return;"
+                + "window.__tvNavV2=true;"
+                + "var ring=document.getElementById('tv-focus-ring');"
+                + "if(!ring){"
+                + "  ring=document.createElement('div');"
+                + "  ring.id='tv-focus-ring';"
+                + "  ring.style.cssText='position:fixed;display:none;pointer-events:none;z-index:2147483647;border:4px solid #38bdf8;border-radius:10px;box-shadow:0 0 22px rgba(56,189,248,0.98),inset 0 0 0 2px #facc15;transition:all 80ms ease-out;box-sizing:border-box;';"
+                + "  var lbl=document.createElement('div');"
+                + "  lbl.id='tv-focus-lbl';"
+                + "  lbl.style.cssText='position:absolute;left:50%;top:-26px;transform:translateX(-50%);background:#0284c7;color:#fff;font:900 12px/1.2 sans-serif;padding:3px 9px;border-radius:6px;white-space:nowrap;border:1.5px solid #facc15;box-shadow:0 4px 12px rgba(0,0,0,0.85);';"
+                + "  ring.appendChild(lbl);"
+                + "  document.body.appendChild(ring);"
+                + "}"
+                + "window.__tvFocusEl=null;"
+                + "function syncRing(el,flash){"
+                + "  var rEl=document.getElementById('tv-focus-ring'),lEl=document.getElementById('tv-focus-lbl');"
+                + "  if(!rEl)return;"
+                + "  if(!el){rEl.style.display='none';return;}"
+                + "  var r=el.getBoundingClientRect();"
+                + "  if(r.width<6||r.height<6){rEl.style.display='none';return;}"
+                + "  rEl.style.display='block';"
+                + "  rEl.style.left=(r.left-3)+'px';"
+                + "  rEl.style.top=(r.top-3)+'px';"
+                + "  rEl.style.width=(r.width+6)+'px';"
+                + "  rEl.style.height=(r.height+6)+'px';"
+                + "  rEl.style.borderColor=flash?'#22c55e':'#38bdf8';"
+                + "  if(lEl){"
+                + "    var t=(el.innerText||el.value||el.title||el.id||'BUTTON').replace(/\\s+/g,' ').trim().slice(0,22);"
+                + "    lEl.textContent='▶ '+(t||'SELECT');"
+                + "    lEl.style.top=(r.top<36)?(r.height+8)+'px':'-26px';"
+                + "  }"
+                + "}"
+                + "window.addEventListener('scroll',function(){if(window.__tvFocusEl)syncRing(window.__tvFocusEl,false);},true);"
+                + "window.addEventListener('resize',function(){if(window.__tvFocusEl)syncRing(window.__tvFocusEl,false);});"
+                + "window.__onTvRemoteKey=function(act){"
+                + "  try{"
+                + "    var root=document.getElementById('custom-scanner-ui')||document.body;"
+                + "    var all=Array.prototype.slice.call(root.querySelectorAll('button,input[type=\"button\"],input[type=\"submit\"],[role=\"button\"]'));"
+                + "    var vis=all.filter(function(el){"
+                + "      if(!el||el.disabled)return false;"
+                + "      var cs=getComputedStyle(el);"
+                + "      if(cs.display==='none'||cs.visibility==='hidden'||parseFloat(cs.opacity)<0.05)return false;"
+                + "      var r=el.getBoundingClientRect();"
+                + "      return r.width>8&&r.height>8&&r.bottom>0&&r.right>0;"
+                + "    });"
+                + "    if(!vis.length)return;"
+                + "    var cur=window.__tvFocusEl;"
+                + "    if(!cur||vis.indexOf(cur)===-1)cur=null;"
+                + "    function pickDefault(){"
+                + "      var pref=['btn-audio-toggle','btn-scan-main','btn-tools-open'];"
+                + "      for(var k=0;k<pref.length;k++){var pe=document.getElementById(pref[k]);if(pe&&vis.indexOf(pe)!==-1)return pe;}"
+                + "      return vis[0];"
+                + "    }"
+                + "    function setFocus(el){"
+                + "      window.__tvFocusEl=el;"
+                + "      if(el){try{el.scrollIntoView({block:'nearest',inline:'nearest'});}catch(e){} syncRing(el,false);}"
+                + "    }"
+                + "    if(act==='init'){if(!cur)setFocus(pickDefault());else syncRing(cur,false);return;}"
+                + "    if(act==='ok'){"
+                + "      if(!cur){setFocus(pickDefault());return;}"
+                + "      syncRing(cur,true);"
+                + "      setTimeout(function(){syncRing(cur,false);},200);"
+                + "      var r=cur.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;"
+                + "      try{"
+                + "        if(typeof PointerEvent==='function'){"
+                + "          cur.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerId:1,button:0,buttons:1,clientX:cx,clientY:cy}));"
+                + "          setTimeout(function(){"
+                + "            try{cur.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerId:1,button:0,buttons:0,clientX:cx,clientY:cy}));}catch(e){}"
+                + "            try{cur.click();}catch(e){}"
+                + "          },40);"
+                + "        }else{cur.click();}"
+                + "      }catch(e){try{cur.click();}catch(e2){}}"
+                + "      return;"
+                + "    }"
+                + "    if(!cur){setFocus(pickDefault());return;}"
+                + "    var cr=cur.getBoundingClientRect(),cx=cr.left+cr.width/2,cy=cr.top+cr.height/2;"
+                + "    var best=null,bestScore=1e12;"
+                + "    for(var i=0;i<vis.length;i++){"
+                + "      var el=vis[i];if(el===cur)continue;"
+                + "      var r=el.getBoundingClientRect(),ex=r.left+r.width/2,ey=r.top+r.height/2;"
+                + "      var dx=ex-cx,dy=ey-cy,primary=0,cross=0;"
+                + "      if(act==='right'){if(dx<=6)continue;primary=dx;cross=Math.abs(dy);}"
+                + "      else if(act==='left'){if(dx>=-6)continue;primary=-dx;cross=Math.abs(dy);}"
+                + "      else if(act==='down'){if(dy<=6)continue;primary=dy;cross=Math.abs(dx);}"
+                + "      else if(act==='up'){if(dy>=-6)continue;primary=-dy;cross=Math.abs(dx);}"
+                + "      else continue;"
+                + "      var sc=primary+cross*2.4;"
+                + "      if(sc<bestScore){bestScore=sc;best=el;}"
+                + "    }"
+                + "    if(!best){"
+                + "      var idx=vis.indexOf(cur),step=(act==='right'||act==='down')?1:-1;"
+                + "      best=vis[(idx+step+vis.length)%vis.length];"
+                + "    }"
+                + "    if(best)setFocus(best);"
+                + "  }catch(e){}"
+                + "};"
+                + "})();";
+    }
+
     private void dispatchJsRemoteKey(final String action) {
         if (webView == null) return;
-        final String js = "try{if(typeof window.__onTvRemoteKey==='function')window.__onTvRemoteKey("
+        final String js = buildTvRemoteNavInstallJs()
+                + "try{if(typeof window.__onTvRemoteKey==='function')window.__onTvRemoteKey("
                 + JSONObject.quote(action) + ");}catch(e){}";
         webView.evaluateJavascript(js, null);
     }
@@ -9250,28 +9306,45 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+        if (event != null) {
             int code = event.getKeyCode();
-            if (!isOfflineOverlayVisible) {
-                if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                        || code == KeyEvent.KEYCODE_MEDIA_PLAY
-                        || code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
-                    toggleScannerAudioFromBt();
+            int action = event.getAction();
+            boolean isDpadOrNav = (code == KeyEvent.KEYCODE_DPAD_LEFT
+                    || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                    || code == KeyEvent.KEYCODE_DPAD_UP
+                    || code == KeyEvent.KEYCODE_DPAD_DOWN
+                    || code == KeyEvent.KEYCODE_DPAD_CENTER
+                    || (code == KeyEvent.KEYCODE_ENTER && isTelevisionDevice()));
+            boolean isMediaShortcut = (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    || code == KeyEvent.KEYCODE_MEDIA_PLAY
+                    || code == KeyEvent.KEYCODE_MEDIA_PAUSE
+                    || code == KeyEvent.KEYCODE_MENU
+                    || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                    || code == KeyEvent.KEYCODE_MEDIA_REWIND);
+
+            if (!isOfflineOverlayVisible && (isDpadOrNav || isMediaShortcut)) {
+                if (action == KeyEvent.ACTION_UP) {
                     return true;
                 }
-                if (code == KeyEvent.KEYCODE_MENU) {
-                    showPresetsBackupMenu();
-                    return true;
-                }
-                if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
-                    executeMappedMediaAction("scanner_hold");
-                    return true;
-                }
-                if (code == KeyEvent.KEYCODE_MEDIA_REWIND) {
-                    executeMappedMediaAction("scanner_scan");
-                    return true;
-                }
-                if (isTelevisionDevice()) {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                            || code == KeyEvent.KEYCODE_MEDIA_PLAY
+                            || code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+                        toggleScannerAudioFromBt();
+                        return true;
+                    }
+                    if (code == KeyEvent.KEYCODE_MENU) {
+                        showPresetsBackupMenu();
+                        return true;
+                    }
+                    if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+                        executeMappedMediaAction("scanner_hold");
+                        return true;
+                    }
+                    if (code == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                        executeMappedMediaAction("scanner_scan");
+                        return true;
+                    }
                     if (code == KeyEvent.KEYCODE_DPAD_LEFT) { dispatchJsRemoteKey("left"); return true; }
                     if (code == KeyEvent.KEYCODE_DPAD_RIGHT) { dispatchJsRemoteKey("right"); return true; }
                     if (code == KeyEvent.KEYCODE_DPAD_UP) { dispatchJsRemoteKey("up"); return true; }
@@ -9282,7 +9355,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     }
                 }
             }
-            if (code == KeyEvent.KEYCODE_BACK && isTelevisionDevice()) {
+            if (action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_BACK && isTelevisionDevice()) {
                 if (isOfflineOverlayVisible) {
                     showTvMenuOrExitDialog();
                     return true;
