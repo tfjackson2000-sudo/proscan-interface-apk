@@ -4261,7 +4261,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         boolean pendingRestorePref = prefs.getBoolean("pending_backup_restore", false);
         boolean voicePref = prefs.getBoolean("voice_readout_on", false);
         int meterPref = prefs.getInt("sig_meter_style", -1);
-        int litePref = prefs.contains("scanner_lite_on") ? (prefs.getBoolean("scanner_lite_on", false) ? 1 : 0) : -1;
+        boolean isTv = isTelevisionDevice();
+        int litePref = prefs.contains("scanner_lite_on")
+                ? (prefs.getBoolean("scanner_lite_on", false) ? 1 : 0)
+                : (isTv ? 1 : -1);
         int dspModePref = prefs.contains("scanner_dsp_mode")
                 ? Math.max(0, Math.min(5, prefs.getInt("scanner_dsp_mode", 1)))
                 : (prefs.contains("scanner_dsp_on") ? (prefs.getBoolean("scanner_dsp_on", true) ? 1 : 0) : -1);
@@ -4274,6 +4277,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         StringBuilder js = new StringBuilder();
         js.append("(function() {\n");
         js.append("  try {\n");
+        if (isTv) {
+            js.append("    document.documentElement.setAttribute('data-tv-device', 'true');\n");
+        }
         js.append("    try {\n");
         js.append("      Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });\n");
         js.append("      Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });\n");
@@ -4482,6 +4488,37 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          '.essential-controls .scroll-btn, .essential-controls .split-btn-group .btn, html[data-scanner-lite=\"true\"] .essential-controls .scroll-btn{font-size:7.5px!important;}' +\n");
         js.append("          '.numpad .btn, html[data-scanner-lite=\"true\"] .numpad .btn{font-size:13px!important;}' +\n");
         js.append("        '}' +\n");
+        /* Firestick / TV-only balanced button sizing (Lite + Non-Lite) & clean zero-effect display */
+        js.append("        'html[data-tv-device=\"true\"] .scanner-display::before, html[data-tv-device=\"true\"] .scanner-display::after, html[data-tv-device=\"true\"] #custom-scanner-ui::after{display:none!important;opacity:0!important;content:none!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"] .scanner-display{filter:none!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"] #custom-scanner-ui{display:grid!important;grid-template-columns:1.08fr 1fr!important;grid-template-rows:auto 1fr!important;gap:6px 12px!important;padding:10px 14px!important;height:100%!important;overflow:hidden!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"] .scanner-display, html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .scanner-display, html[data-tv-device=\"true\"][data-scanner-lite=\"true\"][data-fullscreen-skin=\"true\"] .scanner-display, html[data-tv-device=\"true\"][data-scanner-lite=\"true\"][data-skin^=\"fs-\"] .scanner-display{grid-column:1!important;grid-row:1 / span 2!important;height:100%!important;min-height:0!important;flex:none!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"] .top-controls-container{grid-column:2!important;grid-row:1!important;height:36px!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"] .buttons-box{grid-column:2!important;grid-row:2!important;height:100%!important;min-height:0!important;display:flex!important;flex-direction:column!important;gap:8px!important;padding:8px!important;justify-content:stretch!important;}' +\n");
+        /* Firestick LITE mode: 5 perfectly equal rows (POWER/SOUND/TOOLS, ARCHIVE/RADIO/LITE, HOLD/DSP/SCAN, 1..5, 6..0) */
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .top-btn-wrapper{flex:2 1 0!important;display:flex!important;flex-direction:column!important;gap:8px!important;min-height:0!important;height:auto!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .top-right-group{flex:1 1 0!important;height:auto!important;min-height:0!important;gap:8px!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .scanner-nav-6{flex:1 1 0!important;height:auto!important;min-height:0!important;gap:8px!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .keypads-wrapper{flex:3 1 0!important;flex-direction:column!important;gap:8px!important;min-height:0!important;height:auto!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .keypad-half:first-child{flex:1 1 0!important;height:auto!important;min-height:0!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .keypad-half:last-child{flex:2 1 0!important;height:auto!important;min-height:0!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .essential-controls, html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .numpad{height:100%!important;grid-auto-rows:1fr!important;gap:8px!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .top-right-group .btn, html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .scanner-nav-6 .btn, html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .essential-controls > .btn{font-size:13px!important;font-weight:900!important;letter-spacing:0.4px!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .numpad .btn{font-size:14px!important;font-weight:900!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .num-digit{font-size:16px!important;line-height:1.05!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .num-bank{font-size:8.5px!important;margin-top:2px!important;opacity:0.92!important;}' +\n");
+        /* Firestick NON-LITE mode: 6 perfectly equal rows (2 top rows + 4 keypad rows) */
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .top-btn-wrapper{flex:2 1 0!important;display:flex!important;flex-direction:column!important;gap:6px!important;min-height:0!important;height:auto!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .top-right-group{flex:1 1 0!important;height:auto!important;min-height:0!important;gap:6px!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .scanner-nav-6{flex:1 1 0!important;height:auto!important;min-height:0!important;gap:5px!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .keypads-wrapper{flex:4 1 0!important;flex-direction:row!important;gap:7px!important;min-height:0!important;height:auto!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .keypad-half{flex:1 1 0!important;height:100%!important;min-height:0!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .essential-controls, html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .numpad{height:100%!important;grid-auto-rows:1fr!important;gap:6px!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .essential-controls .split-btn-group, html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .essential-controls .split-btn-group .btn{height:100%!important;min-height:0!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .top-right-group .btn, html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .scanner-nav-6 .btn, html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .essential-controls > .btn{font-size:10.5px!important;font-weight:800!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .numpad .btn{font-size:11.5px!important;font-weight:800!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .num-digit{font-size:13px!important;line-height:1.0!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"]:not([data-scanner-lite=\"true\"]) .num-bank{font-size:7px!important;margin-top:1px!important;}' +\n");
         js.append("        '.buttons-box{border:1px solid rgba(0,0,0,0.48)!important;border-radius:12px!important;padding:8px!important;gap:8px!important;background:rgba(0,0,0,0.22)!important;box-shadow:inset 0 2px 6px rgba(0,0,0,0.75),0 1px 0 rgba(255,255,255,0.09)!important;}' +\n");
         js.append("        '.scanner-display .log-container{display:flex!important;flex-direction:column!important;overflow:hidden!important;}' +\n");
         js.append("        '#mini-log-table{display:flex!important;flex-direction:column!important;height:100%!important;width:100%!important;}' +\n");
@@ -6426,6 +6463,44 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        if (initDspMode >= 0 && typeof window.__applyScannerDspState === 'function') window.__applyScannerDspState(initDspMode, false);\n");
         js.append("        var initVoice = ").append(voicePref).append(";\n");
         js.append("        if (typeof window.__setVoiceReadoutState === 'function') window.__setVoiceReadoutState(initVoice, false, false);\n");
+        if (isTv) {
+            js.append("        if (typeof stopBadContactGlitches === 'function') stopBadContactGlitches();\n");
+            js.append("        if (typeof displayTextures !== 'undefined' && typeof applyDisplayFont === 'function') {\n");
+            js.append("          var cleanTexIdx = displayTextures.findIndex(function(t){ return t.id === 'clean'; });\n");
+            js.append("          if (cleanTexIdx !== -1) applyDisplayFont(cleanTexIdx, false);\n");
+            js.append("        }\n");
+            js.append("        if (typeof logTransitions !== 'undefined' && typeof applyLogFx === 'function') {\n");
+            js.append("          var fxOffIdx = logTransitions.findIndex(function(t){ return t.id === 'fx-none'; });\n");
+            js.append("          if (fxOffIdx !== -1) applyLogFx(fxOffIdx);\n");
+            js.append("        }\n");
+            js.append("        if (!localStorage.getItem('proscan_tv_defaults_v1')) {\n");
+            js.append("          localStorage.setItem('proscan_tv_defaults_v1', '1');\n");
+            js.append("          if (typeof skins !== 'undefined') {\n");
+            js.append("            var tvSkinIdx = skins.findIndex(function(s){ return s.id === 'fs-gunmetal-ice'; });\n");
+            js.append("            if (tvSkinIdx !== -1) { __restoredTargetSkinIdx = tvSkinIdx; window.applySkin(tvSkinIdx); }\n");
+            js.append("          }\n");
+            js.append("          if (typeof displays !== 'undefined' && typeof applyDisplay === 'function') {\n");
+            js.append("            var tvDispIdx = displays.findIndex(function(d){ return d.id === 'disp-oled-brt'; });\n");
+            js.append("            if (tvDispIdx !== -1) applyDisplay(tvDispIdx);\n");
+            js.append("          }\n");
+            js.append("          if (typeof backgrounds !== 'undefined' && typeof applyBg === 'function') {\n");
+            js.append("            var tvBgIdx = backgrounds.findIndex(function(b){ return b.id === 'bg-pitch'; });\n");
+            js.append("            if (tvBgIdx !== -1) applyBg(tvBgIdx);\n");
+            js.append("          }\n");
+            js.append("          if (typeof logTextColors !== 'undefined' && typeof applyLogTxtColor === 'function') {\n");
+            js.append("            var tvLogIdx = logTextColors.findIndex(function(c){ return c.id === 'ltxt-auto'; });\n");
+            js.append("            if (tvLogIdx !== -1) applyLogTxtColor(tvLogIdx, false);\n");
+            js.append("          }\n");
+            js.append("          if (typeof window.__applyScannerLiteMode === 'function') window.__applyScannerLiteMode(true, true);\n");
+            js.append("          if (window.AndroidApp && window.AndroidApp.setLastSkinPref) window.AndroidApp.setLastSkinPref('fs-gunmetal-ice');\n");
+            js.append("          if (typeof captureCurrentThemeSnapshot === 'function') {\n");
+            js.append("            try {\n");
+            js.append("              localStorage.setItem('proscan_last_look_v1', JSON.stringify(captureCurrentThemeSnapshot()));\n");
+            js.append("              localStorage.setItem('proscan_last_look_ts_v1', String(Date.now()));\n");
+            js.append("            } catch(e) {}\n");
+            js.append("          }\n");
+            js.append("        }\n");
+        }
         js.append("      } catch(e) {}\n");
         js.append("      window.__restoringLastLook = false;\n");
         js.append("      if (__restoredTargetSkinIdx >= 0 && !window.__postLoadSkinGuard) {\n");
