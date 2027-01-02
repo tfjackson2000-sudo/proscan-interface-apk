@@ -388,8 +388,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         }
     }
 
-    private String[] findAllBanksProfile() {
-        List<String[]> profiles = loadBankProfiles();
+    public static String[] findAllBanksProfileStatic(SharedPreferences sp) {
+        List<String[]> profiles = loadBankProfilesStatic(sp);
         for (String[] p : profiles) {
             if (p == null || p.length < 2) continue;
             String nm = p[0] != null ? p[0].trim().toLowerCase(Locale.ROOT) : "";
@@ -405,11 +405,11 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         return new String[]{"ALL BANKS", "1,2,3,4,5,6,7,8,9,0"};
     }
 
-    private String[] findAwayBanksProfile() {
+    public static String[] findAwayBanksProfileStatic(SharedPreferences sp) {
         try {
-            String rawBp = prefs != null ? prefs.getString("bank_profiles_json", "") : "";
-            if ((rawBp == null || rawBp.trim().isEmpty()) && prefs != null) {
-                JSONObject shared = new JSONObject(prefs.getString("shared_web_storage", "{}"));
+            String rawBp = sp != null ? sp.getString("bank_profiles_json", "") : "";
+            if ((rawBp == null || rawBp.trim().isEmpty()) && sp != null) {
+                JSONObject shared = new JSONObject(sp.getString("shared_web_storage", "{}"));
                 rawBp = shared.optString("proscan_bank_profiles_v1", "");
             }
             if (rawBp != null && !rawBp.trim().isEmpty()) {
@@ -445,13 +445,282 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 }
             }
         } catch (Exception ignored) {}
-        List<String[]> profiles = loadBankProfiles();
+        List<String[]> profiles = loadBankProfilesStatic(sp);
         for (String[] p : profiles) {
             if (p != null && p.length >= 2 && p[0] != null && p[0].toLowerCase(Locale.ROOT).contains("away")) {
                 return p;
             }
         }
         return new String[]{"AWAY / REC", "6,7,8,9,0"};
+    }
+
+    private String[] findAllBanksProfile() {
+        return findAllBanksProfileStatic(prefs);
+    }
+
+    private String[] findAwayBanksProfile() {
+        return findAwayBanksProfileStatic(prefs);
+    }
+
+    private static String httpGetStatic(String urlStr, String cookieHeader, int timeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestMethod("GET");
+            if (cookieHeader != null && !cookieHeader.isEmpty()) {
+                conn.setRequestProperty("Cookie", cookieHeader);
+            }
+            if (conn.getResponseCode() == 200) {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    char[] buf = new char[4096];
+                    int n;
+                    while ((n = br.read(buf)) != -1) sb.append(buf, 0, n);
+                }
+                return sb.toString();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
+    private static String loginProScanStatic(String base, SharedPreferences sp) {
+        if (base == null || base.isEmpty() || sp == null) return "";
+        String pw = sp.getString("proscan_login_password", "");
+        if (pw == null || pw.trim().isEmpty()) return "";
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(base + "/").openConnection();
+            conn.setConnectTimeout(2000);
+            conn.setReadTimeout(2200);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("x-custom-header", "password=" + pw.trim() + "&login=Log In");
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(0);
+            try (OutputStream os = conn.getOutputStream()) { os.flush(); }
+            conn.getResponseCode();
+            Map<String, List<String>> hdrs = conn.getHeaderFields();
+            if (hdrs != null) {
+                for (Map.Entry<String, List<String>> e : hdrs.entrySet()) {
+                    if (e.getKey() != null && e.getKey().equalsIgnoreCase("Set-Cookie") && e.getValue() != null) {
+                        StringBuilder cb = new StringBuilder();
+                        for (String ck : e.getValue()) {
+                            if (ck == null) continue;
+                            String pair = ck.split(";")[0].trim();
+                            if (!pair.isEmpty()) {
+                                if (cb.length() > 0) cb.append("; ");
+                                cb.append(pair);
+                            }
+                        }
+                        if (cb.length() > 0) return cb.toString();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return "";
+    }
+
+    private static LcdBankSnapshot readLcdBanksOnceStatic(String base, String cookie) {
+        String raw = httpGetStatic(base + "/r_u-2&,M=0,,,,md=0", cookie, 2800);
+        if (raw == null || raw.isEmpty()) return new LcdBankSnapshot(false, "", null);
+        String meta = parseProScanMetadataLineStatic(raw);
+        String[] lines = raw.split("\\r?\\n");
+        String lcdB64 = (lines.length > 3 && lines[3] != null && lines[3].length() > 100) ? lines[3].trim() : "";
+        if (lcdB64.isEmpty()) return new LcdBankSnapshot(false, meta, null);
+        Bitmap bmp = null;
+        try {
+            byte[] bytes = Base64.decode(lcdB64, Base64.DEFAULT);
+            bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bmp == null) return new LcdBankSnapshot(false, meta, null);
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            if (w < 60 || h < 40) return new LcdBankSnapshot(false, meta, null);
+            double bgLum = lumAt(bmp, w, h, 10, 112);
+            if (countInk(bmp, w, h, bgLum, 8, 17, LCD_ALL_Y) < 15
+                    || countInk(bmp, w, h, bgLum, 23, 32, LCD_ALL_Y) < 15
+                    || countInk(bmp, w, h, bgLum, 38, 48, LCD_ALL_Y) < 15) {
+                return new LcdBankSnapshot(false, meta, null);
+            }
+            Map<String, String> states = new HashMap<>();
+            for (String bk : BANK_ORDER) {
+                int[] box = BANK_LCD_BOXES.get(bk);
+                int tb = countInk(bmp, w, h, bgLum, box[0], box[1], LCD_TB_Y);
+                int md = countInk(bmp, w, h, bgLum, box[0], box[1], LCD_MID_Y);
+                if (tb >= 10) states.put(bk, "ON");
+                else if (md >= 4) states.put(bk, "OFF");
+                else states.put(bk, "BLINK");
+            }
+            return new LcdBankSnapshot(true, meta, states);
+        } catch (Exception e) {
+            return new LcdBankSnapshot(false, meta, null);
+        } finally {
+            if (bmp != null) { try { bmp.recycle(); } catch (Exception ignored) {} }
+        }
+    }
+
+    private static void sendButtonStatic(String base, String cookie, String buttonId) {
+        if (base == null || base.isEmpty() || buttonId == null || buttonId.isEmpty()) return;
+        httpGetStatic(base + "/?control=" + buttonId + ",mousedown", cookie, 2000);
+        try { Thread.sleep(70L); } catch (InterruptedException ignored) {}
+        httpGetStatic(base + "/?control=" + buttonId + ",mouseup", cookie, 2000);
+    }
+
+    private static void ensureScanningModeStatic(String base, String cookie) {
+        LcdBankSnapshot s0 = readLcdBanksOnceStatic(base, cookie);
+        if (!s0.ok || isMetadataReceivingStatic(s0.metadata)) {
+            sendButtonStatic(base, cookie, "ScannerButton18");
+            try { Thread.sleep(380L); } catch (InterruptedException ignored) {}
+        }
+    }
+
+    private static Map<String, Boolean> readLiveBanksStableStatic(String base, String cookie) {
+        Map<String, Boolean> seenOn = new LinkedHashMap<>();
+        for (String bk : BANK_ORDER) seenOn.put(bk, false);
+        int okCount = 0;
+        for (int i = 0; i < 6; i++) {
+            LcdBankSnapshot s = readLcdBanksOnceStatic(base, cookie);
+            if (s.ok && s.states != null) {
+                okCount++;
+                for (String bk : BANK_ORDER) {
+                    if ("ON".equals(s.states.get(bk))) seenOn.put(bk, true);
+                }
+            }
+            if (i < 5) { try { Thread.sleep(140L); } catch (InterruptedException ignored) {} }
+        }
+        return okCount > 0 ? seenOn : null;
+    }
+
+    private static boolean waitBankFlipConfirmedStatic(String base, String cookie, String bk, boolean wantOn) {
+        if (wantOn) {
+            try { Thread.sleep(220L); } catch (InterruptedException ignored) {}
+            for (int p = 0; p < 12; p++) {
+                LcdBankSnapshot s = readLcdBanksOnceStatic(base, cookie);
+                if (s.ok && s.states != null && "ON".equals(s.states.get(bk))) return true;
+                try { Thread.sleep(130L); } catch (InterruptedException ignored) {}
+            }
+            return false;
+        } else {
+            try { Thread.sleep(240L); } catch (InterruptedException ignored) {}
+            int offStreak = 0;
+            for (int p = 0; p < 10; p++) {
+                LcdBankSnapshot s = readLcdBanksOnceStatic(base, cookie);
+                if (s.ok && s.states != null) {
+                    String val = s.states.get(bk);
+                    if ("ON".equals(val)) return false;
+                    if ("OFF".equals(val)) {
+                        offStreak++;
+                        if (offStreak >= 2) return true;
+                    } else {
+                        offStreak = 0;
+                    }
+                }
+                try { Thread.sleep(130L); } catch (InterruptedException ignored) {}
+            }
+            return true;
+        }
+    }
+
+    /**
+     * Blocking direct HTTP switch to the user's Away Scan profile + SCAN confirmation.
+     * Safe to run from MainActivity exit (before Tailscale disconnect / System.exit) or AA disconnect.
+     */
+    public static void switchToAwayProfileDirectBlocking(Context appCtx, SharedPreferences sp, String preferredBaseUrl) {
+        if (sp == null) return;
+        final String[] awayProf = findAwayBanksProfileStatic(sp);
+        final String awayCsv = awayProf[1];
+        if (awayCsv == null || awayCsv.trim().isEmpty()) return;
+
+        android.os.PowerManager.WakeLock wl = null;
+        try {
+            if (appCtx != null) {
+                android.os.PowerManager pm = (android.os.PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wl = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ProScan:AwayRevert");
+                    wl.acquire(18_000L);
+                }
+            }
+            String prefNorm = normalizeBaseUrlStatic(preferredBaseUrl);
+            String localNorm = normalizeBaseUrlStatic(sp.getString("local_url", ""));
+            String tsNorm = normalizeBaseUrlStatic(sp.getString("tailscale_url", ""));
+            String activeNorm = normalizeBaseUrlStatic(MainActivity.getActiveServerUrlStatic(sp));
+
+            List<String> candidates = new ArrayList<>();
+            if (!prefNorm.isEmpty()) candidates.add(prefNorm);
+            if (!localNorm.isEmpty() && !candidates.contains(localNorm)) candidates.add(localNorm);
+            if (!tsNorm.isEmpty() && !candidates.contains(tsNorm)) candidates.add(tsNorm);
+            if (!activeNorm.isEmpty() && !candidates.contains(activeNorm)) candidates.add(activeNorm);
+
+            String base = "";
+            for (String cUrl : candidates) {
+                if (probeProScanUrlStatic(cUrl, 1600)) {
+                    base = cUrl;
+                    break;
+                }
+            }
+            if (base.isEmpty()) return;
+
+            String cookie = loginProScanStatic(base, sp);
+            Set<String> targetSet = new HashSet<>();
+            for (String part : awayCsv.split(",")) {
+                String t = part.trim();
+                if (BANK_BUTTONS.containsKey(t)) targetSet.add(t);
+            }
+            if (targetSet.isEmpty()) return;
+
+            for (int pass = 0; pass < 2; pass++) {
+                ensureScanningModeStatic(base, cookie);
+                Map<String, Boolean> curMap = readLiveBanksStableStatic(base, cookie);
+                if (curMap == null) break;
+
+                List<String[]> ops = new ArrayList<>();
+                for (String bk : BANK_ORDER) {
+                    boolean cur = Boolean.TRUE.equals(curMap.get(bk));
+                    boolean des = targetSet.contains(bk);
+                    if (!cur && des) ops.add(new String[]{bk, "1"});
+                }
+                for (String bk : BANK_ORDER) {
+                    boolean cur = Boolean.TRUE.equals(curMap.get(bk));
+                    boolean des = targetSet.contains(bk);
+                    if (cur && !des) ops.add(new String[]{bk, "0"});
+                }
+                if (ops.isEmpty()) break;
+
+                for (String[] op : ops) {
+                    String bk = op[0];
+                    boolean wantOn = "1".equals(op[1]);
+                    String btn = BANK_BUTTONS.get(bk);
+                    for (int retry = 0; retry < 3; retry++) {
+                        ensureScanningModeStatic(base, cookie);
+                        sendButtonStatic(base, cookie, btn);
+                        if (waitBankFlipConfirmedStatic(base, cookie, bk, wantOn)) {
+                            break;
+                        }
+                    }
+                }
+                if (pass == 0) {
+                    try { Thread.sleep(240L); } catch (InterruptedException ignored) {}
+                }
+            }
+            ensureScanningModeStatic(base, cookie);
+        } catch (Exception ignored) {
+        } finally {
+            if (wl != null) {
+                try { if (wl.isHeld()) wl.release(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    public static void triggerAwayRevertAsync(final Context appCtx, final SharedPreferences sp, final String preferredBaseUrl) {
+        Thread t = new Thread(() -> switchToAwayProfileDirectBlocking(appCtx, sp, preferredBaseUrl), "ProScanAwayRevertAsync");
+        t.setDaemon(false);
+        t.start();
     }
 
     private void triggerDisconnectRevertToAwayIfNeeded() {
@@ -716,12 +985,12 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         result.sendResult(new ArrayList<>());
     }
 
-    private List<String[]> loadBankProfiles() {
+    private static List<String[]> loadBankProfilesStatic(SharedPreferences sp) {
         List<String[]> out = new ArrayList<>();
         try {
-            String rawBp = prefs.getString("bank_profiles_json", "");
-            if (rawBp == null || rawBp.trim().isEmpty()) {
-                JSONObject shared = new JSONObject(prefs.getString("shared_web_storage", "{}"));
+            String rawBp = sp != null ? sp.getString("bank_profiles_json", "") : "";
+            if ((rawBp == null || rawBp.trim().isEmpty()) && sp != null) {
+                JSONObject shared = new JSONObject(sp.getString("shared_web_storage", "{}"));
                 rawBp = shared.optString("proscan_bank_profiles_v1", "");
             }
             if (rawBp != null && !rawBp.trim().isEmpty()) {
@@ -756,6 +1025,10 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             out.add(new String[]{"AIRBAND", "1"});
         }
         return out;
+    }
+
+    private List<String[]> loadBankProfiles() {
+        return loadBankProfilesStatic(prefs);
     }
 
     private MediaBrowser.MediaItem makeBrowsable(String id, String title, String subtitle, int iconRes, int playableStyle) {
@@ -843,7 +1116,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         }
     }
 
-    private String normalizeBaseUrl(String raw) {
+    private static String normalizeBaseUrlStatic(String raw) {
         if (raw == null) return "";
         String s = raw.trim();
         if (s.isEmpty()) return "";
@@ -863,7 +1136,11 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         }
     }
 
-    private boolean probeProScanUrl(String base, int timeoutMs) {
+    private String normalizeBaseUrl(String raw) {
+        return normalizeBaseUrlStatic(raw);
+    }
+
+    private static boolean probeProScanUrlStatic(String base, int timeoutMs) {
         if (base == null || base.isEmpty()) return false;
         HttpURLConnection c = null;
         try {
@@ -877,6 +1154,10 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         } finally {
             if (c != null) c.disconnect();
         }
+    }
+
+    private boolean probeProScanUrl(String base, int timeoutMs) {
+        return probeProScanUrlStatic(base, timeoutMs);
     }
 
     private String resolveProScanBaseUrl(boolean forceReprobe, boolean allowAutoTailscale) {
@@ -1022,7 +1303,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         return null;
     }
 
-    private String parseProScanMetadataLine(String raw) {
+    private static String parseProScanMetadataLineStatic(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         String[] lines = raw.split("\\r?\\n");
         String infoLine = "";
@@ -1048,7 +1329,11 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         return infoLine.substring(c2 + 1).trim();
     }
 
-    private boolean isMetadataReceiving(String meta) {
+    private String parseProScanMetadataLine(String raw) {
+        return parseProScanMetadataLineStatic(raw);
+    }
+
+    private static boolean isMetadataReceivingStatic(String meta) {
         if (meta == null) return false;
         String m = meta.trim();
         if (m.isEmpty()) return false;
@@ -1059,6 +1344,10 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             return false;
         }
         return true;
+    }
+
+    private boolean isMetadataReceiving(String meta) {
+        return isMetadataReceivingStatic(meta);
     }
 
     private boolean sendProScanButtonDirect(String base, String buttonId) {

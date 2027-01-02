@@ -1185,6 +1185,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private boolean scannerAudioConnected = false;
     private boolean bgAudioModeEnabled = false;
     private boolean bedroomLampOn = false;
+    private volatile boolean phoneLaunchAllApplied = false;
+    private volatile boolean exitingAppNow = false;
+    private volatile boolean phoneAwayRevertTriggered = false;
     private String activeServerUrl = "";
     private TextToSpeech tts = null;
     private volatile boolean ttsReady = false;
@@ -3743,6 +3746,14 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (soundOn) {
                 ProScanAutoMediaService.stopHeadlessScannerAudioIfMainActive();
             }
+            if (powerOn && !phoneLaunchAllApplied && !exitingAppNow && !isTelevisionDevice()) {
+                phoneLaunchAllApplied = true;
+                mainHandler.postDelayed(() -> {
+                    if (exitingAppNow || !sScannerPowerOn || isTelevisionDevice()) return;
+                    String[] allProf = ProScanAutoMediaService.findAllBanksProfileStatic(prefs);
+                    applyBankProfileInWebView(MainActivity.this, allProf[1], allProf[0]);
+                }, 1200L);
+            }
         }
 
         @JavascriptInterface
@@ -4240,6 +4251,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private void closeAndExitApp() {
+        if (exitingAppNow) return;
+        exitingAppNow = true;
         scannerAudioConnected = false;
         globalAppMuted = false;
         AudioKeepAliveService.setMediaControlListener(null);
@@ -4265,19 +4278,45 @@ public class MainActivity extends Activity implements SensorEventListener {
         try { if (tts != null) { tts.stop(); tts.shutdown(); } } catch (Exception ignored) {}
         stopServerTtsPlayer();
         stopPostRxPollLoop();
-        boolean shouldDisconnectTs = (usedTailscaleThisSession || "TAILSCALE".equals(getConnectionModeLabel())) && isVpnActive();
-        try { if (webView != null) { webView.loadUrl("about:blank"); webView.stopLoading(); webView.destroy(); } } catch (Exception ignored) {}
-        if (shouldDisconnectTs) {
-            sendTailscaleDisconnectBroadcast();
-            mainHandler.postDelayed(() -> {
+        final boolean shouldDisconnectTs = (usedTailscaleThisSession || "TAILSCALE".equals(getConnectionModeLabel())) && isVpnActive();
+        final String exitBaseUrl = activeServerUrl;
+        try { if (webView != null) { webView.loadUrl("about:blank"); webView.stopLoading(); webView.destroy(); webView = null; } } catch (Exception ignored) {}
+
+        final Runnable finishNow = () -> {
+            if (shouldDisconnectTs) {
+                sendTailscaleDisconnectBroadcast();
+                mainHandler.postDelayed(() -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) finishAndRemoveTask();
+                    else finish();
+                    System.exit(0);
+                }, 250L);
+            } else {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) finishAndRemoveTask();
                 else finish();
                 System.exit(0);
-            }, 250L);
+            }
+        };
+
+        // On phone, revert scanner to Away Scan BEFORE disconnecting Tailscale / exiting process
+        if (!isTelevisionDevice() && !phoneAwayRevertTriggered) {
+            phoneAwayRevertTriggered = true;
+            try { Toast.makeText(MainActivity.this, "Reverting to Away Scan & exiting...", Toast.LENGTH_SHORT).show(); } catch (Exception ignored) {}
+            final boolean[] done = {false};
+            final Runnable safeFinish = () -> {
+                if (done[0]) return;
+                done[0] = true;
+                finishNow.run();
+            };
+            mainHandler.postDelayed(safeFinish, 9000L);
+            final Context appCtx = getApplicationContext();
+            new Thread(() -> {
+                try {
+                    ProScanAutoMediaService.switchToAwayProfileDirectBlocking(appCtx, prefs, exitBaseUrl);
+                } catch (Exception ignored) {}
+                mainHandler.post(safeFinish);
+            }, "ProScanPhoneExitAway").start();
         } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) finishAndRemoveTask();
-            else finish();
-            System.exit(0);
+            finishNow.run();
         }
     }
 
@@ -9445,6 +9484,10 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onDestroy() {
+        if (!isTelevisionDevice() && !phoneAwayRevertTriggered && phoneLaunchAllApplied) {
+            phoneAwayRevertTriggered = true;
+            ProScanAutoMediaService.triggerAwayRevertAsync(getApplicationContext(), prefs, activeServerUrl);
+        }
         AudioKeepAliveService.setMediaControlListener(null);
         mainHandler.removeCallbacks(periodicInjector);
         mainHandler.removeCallbacks(debouncedBtDisconnectCheck);
