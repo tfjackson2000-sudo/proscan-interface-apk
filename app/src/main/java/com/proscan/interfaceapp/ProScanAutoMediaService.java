@@ -931,7 +931,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         LcdBankSnapshot s0 = readLcdBanksOnceDirect(base);
         if (!s0.ok || isMetadataReceiving(s0.metadata)) {
             sendProScanButtonDirect(base, "ScannerButton18"); // SCAN
-            try { Thread.sleep(520L); } catch (InterruptedException ignored) {}
+            try { Thread.sleep(400L); } catch (InterruptedException ignored) {}
         }
     }
 
@@ -939,7 +939,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         Map<String, Boolean> seenOn = new LinkedHashMap<>();
         for (String bk : BANK_ORDER) seenOn.put(bk, false);
         int okCount = 0;
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 6; i++) {
             LcdBankSnapshot s = readLcdBanksOnceDirect(base);
             if (s.ok && s.states != null) {
                 okCount++;
@@ -947,8 +947,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                     if ("ON".equals(s.states.get(bk))) seenOn.put(bk, true);
                 }
             }
-            if (i < 7) {
-                try { Thread.sleep(190L); } catch (InterruptedException ignored) {}
+            if (i < 5) {
+                try { Thread.sleep(140L); } catch (InterruptedException ignored) {}
             }
         }
         return okCount > 0 ? seenOn : null;
@@ -956,19 +956,31 @@ public class ProScanAutoMediaService extends MediaBrowserService {
 
     private boolean waitBankFlipConfirmedDirect(String base, String bk, boolean wantOn) {
         if (wantOn) {
-            try { Thread.sleep(280L); } catch (InterruptedException ignored) {}
-            for (int p = 0; p < 11; p++) {
+            try { Thread.sleep(220L); } catch (InterruptedException ignored) {}
+            for (int p = 0; p < 12; p++) {
                 LcdBankSnapshot s = readLcdBanksOnceDirect(base);
                 if (s.ok && s.states != null && "ON".equals(s.states.get(bk))) return true;
-                try { Thread.sleep(180L); } catch (InterruptedException ignored) {}
+                try { Thread.sleep(130L); } catch (InterruptedException ignored) {}
             }
             return false;
         } else {
-            try { Thread.sleep(420L); } catch (InterruptedException ignored) {}
-            for (int p = 0; p < 8; p++) {
+            // A blinking ON bank alternates ON <-> BLINK and never shows the '-' OFF dash.
+            // Confirming 2 consecutive OFF dashes is ~4x faster with identical accuracy.
+            try { Thread.sleep(240L); } catch (InterruptedException ignored) {}
+            int offStreak = 0;
+            for (int p = 0; p < 10; p++) {
                 LcdBankSnapshot s = readLcdBanksOnceDirect(base);
-                if (s.ok && s.states != null && "ON".equals(s.states.get(bk))) return false;
-                try { Thread.sleep(185L); } catch (InterruptedException ignored) {}
+                if (s.ok && s.states != null) {
+                    String val = s.states.get(bk);
+                    if ("ON".equals(val)) return false;
+                    if ("OFF".equals(val)) {
+                        offStreak++;
+                        if (offStreak >= 2) return true;
+                    } else {
+                        offStreak = 0;
+                    }
+                }
+                try { Thread.sleep(130L); } catch (InterruptedException ignored) {}
             }
             return true;
         }
@@ -1078,7 +1090,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                         }
                     }
                     if (pass == 0) {
-                        try { Thread.sleep(450L); } catch (InterruptedException ignored) {}
+                        try { Thread.sleep(250L); } catch (InterruptedException ignored) {}
                     } else {
                         Map<String, Boolean> fin = readLiveBanksStableDirect(base);
                         if (fin != null) {
