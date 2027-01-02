@@ -425,8 +425,6 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         private static MediaPlayer radioPlayer = null;
         private static Context cachedAppContext = null;
-        private static AudioManager radioAudioManager = null;
-        private static AudioFocusRequest radioAudioFocusReq = null;
         private static volatile boolean isWebFallbackPlaying = false;
         private static volatile boolean userRequestedPlay = false;
         private static volatile long lastReconnectAttemptMs = 0L;
@@ -529,72 +527,14 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         private static SharedPreferences cachedPrefs = null;
 
-        private static final AudioManager.OnAudioFocusChangeListener radioFocusListener = new AudioManager.OnAudioFocusChangeListener() {
-            @Override
-            public void onAudioFocusChange(int focusChange) {
-                if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-                    String prevUrl = getActiveStationUrl();
-                    String prevName = getActiveStationName();
-                    pauseForAudioFocusLoss();
-                    notifyStationChanged(prevUrl, prevName, false, "radio_audiofocus_loss");
-                    Context c = cachedAppContext;
-                    if (c != null) {
-                        AudioKeepAliveService.updateNotificationState(c,
-                                prevName.isEmpty() ? "ProScan Paused" : ("Paused: " + prevName),
-                                "Stopped (Spotify / Other Audio)",
-                                false,
-                                isAutoDuckEnabled(cachedPrefs));
-                    }
-                } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                    setExternalFocusTransientMute(true);
-                } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                    setExternalFocusDuck(true);
-                } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-                    setExternalFocusDuck(false);
-                    setExternalFocusTransientMute(false);
-                }
-            }
-        };
-
         private static void requestRadioAudioFocus(Context ctx) {
-            try {
-                Context c = ctx != null ? ctx.getApplicationContext() : cachedAppContext;
-                if (c == null) return;
-                if (radioAudioManager == null) {
-                    radioAudioManager = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
-                }
-                if (radioAudioManager == null) return;
-                if (Build.VERSION.SDK_INT >= 26) {
-                    if (radioAudioFocusReq == null) {
-                        radioAudioFocusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                                .setAudioAttributes(new AudioAttributes.Builder()
-                                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                        .build())
-                                .setAcceptsDelayedFocusGain(false)
-                                .setWillPauseWhenDucked(false)
-                                .setOnAudioFocusChangeListener(radioFocusListener, handler)
-                                .build();
-                    }
-                    radioAudioManager.requestAudioFocus(radioAudioFocusReq);
-                } else {
-                    radioAudioManager.requestAudioFocus(radioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-                }
-                isExternalFocusDucked = false;
-                isExternalFocusPaused = false;
-            } catch (Exception ignored) {}
+            isExternalFocusDucked = false;
+            isExternalFocusPaused = false;
+            MainActivity.requestSharedAppAudioFocus(ctx != null ? ctx : cachedAppContext);
         }
 
         private static void abandonRadioAudioFocus() {
-            try {
-                if (radioAudioManager != null) {
-                    if (Build.VERSION.SDK_INT >= 26 && radioAudioFocusReq != null) {
-                        radioAudioManager.abandonAudioFocusRequest(radioAudioFocusReq);
-                    } else {
-                        radioAudioManager.abandonAudioFocus(radioFocusListener);
-                    }
-                }
-            } catch (Exception ignored) {}
+            MainActivity.abandonSharedAppAudioFocusIfIdle();
         }
 
         public static boolean isScannerCurrentlyReceiving() {
@@ -1448,28 +1388,100 @@ public class MainActivity extends Activity implements SensorEventListener {
         });
     }
 
-    private final AudioManager.OnAudioFocusChangeListener scannerAudioFocusListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-            // Another media source (e.g. car FM/DAB radio or Spotify) took permanent focus — stop radio so it never bleeds over Waze alerts
-            PriorityRadioEngine.pauseForAudioFocusLoss();
-            PriorityRadioEngine.notifyStationChanged(
-                    PriorityRadioEngine.getActiveStationUrl(),
-                    PriorityRadioEngine.getActiveStationName(),
-                    false,
-                    "audiofocus_loss"
-            );
-            syncMediaNotificationNow();
-        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            PriorityRadioEngine.setExternalFocusTransientMute(true);
-        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-            PriorityRadioEngine.setExternalFocusDuck(true);
-        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-            // Alarm, call, or Waze alert finished — restore duck & recover streams
-            PriorityRadioEngine.setExternalFocusDuck(false);
-            PriorityRadioEngine.setExternalFocusTransientMute(false);
-            recoverAudioAfterInterruption("focus_gain");
+    // Single shared app-wide AudioFocus manager (prevents internal listeners from stealing focus from each other!)
+    private static AudioManager sSharedAudioManager = null;
+    private static AudioFocusRequest sSharedAudioFocusReq = null;
+    private static final Handler sSharedFocusHandler = new Handler(Looper.getMainLooper());
+    private static final AudioManager.OnAudioFocusChangeListener sSharedAudioFocusListener = new AudioManager.OnAudioFocusChangeListener() {
+        @Override
+        public void onAudioFocusChange(int focusChange) {
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                String prevUrl = PriorityRadioEngine.getActiveStationUrl();
+                String prevName = PriorityRadioEngine.getActiveStationName();
+                PriorityRadioEngine.pauseForAudioFocusLoss();
+                PriorityRadioEngine.notifyStationChanged(prevUrl, prevName, false, "shared_audiofocus_loss");
+                ProScanAutoMediaService.onSharedAppAudioFocusChange(focusChange);
+                MainActivity inst = sActiveMainInstance;
+                if (inst != null) {
+                    inst.syncMediaNotificationNow();
+                } else if (PriorityRadioEngine.cachedAppContext != null) {
+                    AudioKeepAliveService.updateNotificationState(
+                            PriorityRadioEngine.cachedAppContext,
+                            prevName.isEmpty() ? "ProScan Paused" : ("Paused: " + prevName),
+                            "Stopped (Spotify / Other Audio)",
+                            false,
+                            PriorityRadioEngine.isAutoDuckEnabled(null)
+                    );
+                }
+                abandonSharedAppAudioFocusForce();
+            } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                PriorityRadioEngine.setExternalFocusTransientMute(true);
+                ProScanAutoMediaService.onSharedAppAudioFocusChange(focusChange);
+            } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                PriorityRadioEngine.setExternalFocusDuck(true);
+                ProScanAutoMediaService.onSharedAppAudioFocusChange(focusChange);
+            } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+                PriorityRadioEngine.setExternalFocusDuck(false);
+                PriorityRadioEngine.setExternalFocusTransientMute(false);
+                ProScanAutoMediaService.onSharedAppAudioFocusChange(focusChange);
+                MainActivity inst = sActiveMainInstance;
+                if (inst != null) {
+                    inst.recoverAudioAfterInterruption("focus_gain");
+                }
+            }
         }
     };
+
+    public static synchronized boolean requestSharedAppAudioFocus(Context ctx) {
+        try {
+            if (ctx != null && sSharedAudioManager == null) {
+                sSharedAudioManager = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (sSharedAudioManager == null) return true;
+            int res;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (sSharedAudioFocusReq == null) {
+                    sSharedAudioFocusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                    .build())
+                            .setAcceptsDelayedFocusGain(true)
+                            .setWillPauseWhenDucked(false)
+                            .setOnAudioFocusChangeListener(sSharedAudioFocusListener, sSharedFocusHandler)
+                            .build();
+                }
+                res = sSharedAudioManager.requestAudioFocus(sSharedAudioFocusReq);
+            } else {
+                res = sSharedAudioManager.requestAudioFocus(sSharedAudioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            }
+            return res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
+    public static synchronized void abandonSharedAppAudioFocusForce() {
+        try {
+            if (sSharedAudioManager != null) {
+                if (Build.VERSION.SDK_INT >= 26 && sSharedAudioFocusReq != null) {
+                    sSharedAudioManager.abandonAudioFocusRequest(sSharedAudioFocusReq);
+                } else {
+                    sSharedAudioManager.abandonAudioFocus(sSharedAudioFocusListener);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static synchronized void abandonSharedAppAudioFocusIfIdle() {
+        boolean anyActive = PriorityRadioEngine.isRadioPlaying()
+                || PriorityRadioEngine.isUserRequestedPlay()
+                || sScannerSoundOn
+                || ProScanAutoMediaService.isAnyAutoAudioActive();
+        if (!anyActive) {
+            abandonSharedAppAudioFocusForce();
+        }
+    }
 
     private void recoverAudioAfterInterruption(final String reason) {
         mainHandler.post(() -> {
@@ -1501,24 +1513,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private synchronized void acquireScannerWakeAndWifiLocks() {
         try {
-            if (audioManager != null) {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    if (scannerAudioFocusReq == null) {
-                        scannerAudioFocusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                                .setAudioAttributes(new AudioAttributes.Builder()
-                                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                        .build())
-                                .setAcceptsDelayedFocusGain(true)
-                                .setWillPauseWhenDucked(false)
-                                .setOnAudioFocusChangeListener(scannerAudioFocusListener, mainHandler)
-                                .build();
-                    }
-                    audioManager.requestAudioFocus(scannerAudioFocusReq);
-                } else {
-                    audioManager.requestAudioFocus(scannerAudioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-                }
-            }
+            requestSharedAppAudioFocus(this);
             if (scannerCpuLock == null) {
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
                 if (pm != null) {

@@ -12,7 +12,6 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaDescription;
 import android.media.MediaMetadata;
@@ -188,106 +187,59 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     private int activeArchiveIdx = -1;
     private boolean playingArchiveMode = false;
 
-    // Android Auto AudioFocus management (prevents audio leaking over Waze when car switches to FM/DAB radio)
-    private AudioManager autoAudioManager = null;
-    private AudioFocusRequest autoAudioFocusReq = null;
-    private volatile boolean autoHasAudioFocus = false;
+    // Shared app-wide AudioFocus state (delegated to MainActivity.requestSharedAppAudioFocus so ProScan never steals focus from itself)
     private volatile boolean autoDuckedByNav = false;
     private volatile boolean autoMutedByTransientLoss = false;
     private volatile boolean userInteractedInAutoSession = false;
-    private final AudioManager.OnAudioFocusChangeListener autoFocusListener = new AudioManager.OnAudioFocusChangeListener() {
-        @Override
-        public void onAudioFocusChange(int focusChange) {
-            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-                autoHasAudioFocus = false;
-                autoDuckedByNav = false;
-                autoMutedByTransientLoss = false;
-                stopArchivePlayback(false);
-                stopHeadlessScannerAudio(false);
-                MainActivity.PriorityRadioEngine.pauseForAudioFocusLoss();
-                MainActivity.PriorityRadioEngine.notifyStationChanged(
-                        MainActivity.PriorityRadioEngine.getActiveStationUrl(),
-                        MainActivity.PriorityRadioEngine.getActiveStationName(),
-                        false,
-                        "auto_focus_loss"
-                );
-                abandonAutoAudioFocus();
-                updateSessionDisplay("ProScan Paused", "Audio focus released (Car Radio / Other App)", false, "scan");
-                notifyChildrenChanged(TAB_SCANNER);
-                notifyChildrenChanged(TAB_PROFILES);
-                notifyChildrenChanged(TAB_RADIO);
-            } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                autoMutedByTransientLoss = true;
-                MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(true);
-                applyHeadlessScannerVolume();
-                if (playingArchiveMode && archivePlayer != null) {
-                    try { if (archivePlayer.isPlaying()) archivePlayer.pause(); } catch (Exception ignored) {}
-                }
-            } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                autoDuckedByNav = true;
-                MainActivity.PriorityRadioEngine.setExternalFocusDuck(true);
-                applyHeadlessScannerVolume();
-            } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-                autoHasAudioFocus = true;
-                autoDuckedByNav = false;
-                autoMutedByTransientLoss = false;
-                MainActivity.PriorityRadioEngine.setExternalFocusDuck(false);
-                MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(false);
-                applyHeadlessScannerVolume();
-                if (playingArchiveMode && archivePlayer != null) {
-                    try { if (!archivePlayer.isPlaying()) archivePlayer.start(); } catch (Exception ignored) {}
-                }
-            }
-        }
-    };
 
-    private boolean requestAutoAudioFocus() {
-        try {
-            if (autoAudioManager == null) {
-                autoAudioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+    public static boolean isAnyAutoAudioActive() {
+        ProScanAutoMediaService inst = sInstance;
+        return inst != null && (inst.headlessScannerAudioOn || inst.playingArchiveMode);
+    }
+
+    public static void onSharedAppAudioFocusChange(final int focusChange) {
+        final ProScanAutoMediaService inst = sInstance;
+        if (inst == null) return;
+        inst.mainHandler.post(() -> inst.handleSharedFocusChange(focusChange));
+    }
+
+    private void handleSharedFocusChange(int focusChange) {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            autoDuckedByNav = false;
+            autoMutedByTransientLoss = false;
+            stopArchivePlayback(false);
+            stopHeadlessScannerAudio(false);
+            updateSessionDisplay("ProScan Paused", "Audio focus released (Car Radio / Spotify)", false, "scan");
+            notifyChildrenChanged(TAB_SCANNER);
+            notifyChildrenChanged(TAB_PROFILES);
+            notifyChildrenChanged(TAB_RADIO);
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            autoMutedByTransientLoss = true;
+            applyHeadlessScannerVolume();
+            if (playingArchiveMode && archivePlayer != null) {
+                try { if (archivePlayer.isPlaying()) archivePlayer.pause(); } catch (Exception ignored) {}
             }
-            if (autoAudioManager == null) return true;
-            int res;
-            if (Build.VERSION.SDK_INT >= 26) {
-                if (autoAudioFocusReq == null) {
-                    autoAudioFocusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                            .setAudioAttributes(new AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                    .build())
-                            .setAcceptsDelayedFocusGain(false)
-                            .setWillPauseWhenDucked(false)
-                            .setOnAudioFocusChangeListener(autoFocusListener, mainHandler)
-                            .build();
-                }
-                res = autoAudioManager.requestAudioFocus(autoAudioFocusReq);
-            } else {
-                res = autoAudioManager.requestAudioFocus(autoFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            autoDuckedByNav = true;
+            applyHeadlessScannerVolume();
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            autoDuckedByNav = false;
+            autoMutedByTransientLoss = false;
+            applyHeadlessScannerVolume();
+            if (playingArchiveMode && archivePlayer != null) {
+                try { if (!archivePlayer.isPlaying()) archivePlayer.start(); } catch (Exception ignored) {}
             }
-            autoHasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
-            if (autoHasAudioFocus) {
-                autoDuckedByNav = false;
-                autoMutedByTransientLoss = false;
-                MainActivity.PriorityRadioEngine.setExternalFocusDuck(false);
-                MainActivity.PriorityRadioEngine.setExternalFocusTransientMute(false);
-            }
-            return autoHasAudioFocus;
-        } catch (Exception ignored) {
-            return true;
         }
     }
 
+    private boolean requestAutoAudioFocus() {
+        autoDuckedByNav = false;
+        autoMutedByTransientLoss = false;
+        return MainActivity.requestSharedAppAudioFocus(getApplicationContext());
+    }
+
     private void abandonAutoAudioFocus() {
-        autoHasAudioFocus = false;
-        try {
-            if (autoAudioManager != null) {
-                if (Build.VERSION.SDK_INT >= 26 && autoAudioFocusReq != null) {
-                    autoAudioManager.abandonAudioFocusRequest(autoAudioFocusReq);
-                } else {
-                    autoAudioManager.abandonAudioFocus(autoFocusListener);
-                }
-            }
-        } catch (Exception ignored) {}
+        MainActivity.abandonSharedAppAudioFocusIfIdle();
     }
 
     private void applyHeadlessScannerVolume() {
