@@ -3999,6 +3999,71 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         @JavascriptInterface
         public boolean isTvDevice() { return isTelevisionDevice(); }
+
+        @JavascriptInterface
+        public void openNativeLoginDialog() {
+            mainHandler.post(() -> showNativeProScanLoginDialog());
+        }
+    }
+
+    private void showNativeProScanLoginDialog() {
+        int pad = (int) (18 * getResources().getDisplayMetrics().density);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, pad / 2);
+
+        final EditText pwEt = new EditText(this);
+        pwEt.setHint("Enter ProScan password");
+        pwEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pwEt.setSingleLine(true);
+        String savedPw = prefs != null ? prefs.getString("proscan_login_password", "") : "";
+        if (savedPw != null && !savedPw.isEmpty()) {
+            pwEt.setText(savedPw);
+            pwEt.setSelection(savedPw.length());
+        }
+        box.addView(pwEt);
+
+        new AlertDialog.Builder(this)
+                .setTitle("ProScan Login")
+                .setMessage("Enter your ProScan remote control password (saved automatically for future launches):")
+                .setView(box)
+                .setPositiveButton("Log In", (d, w) -> {
+                    String val = pwEt.getText() != null ? pwEt.getText().toString().trim() : "";
+                    if (val.isEmpty()) {
+                        Toast.makeText(MainActivity.this, "Password cannot be empty", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (prefs != null) {
+                        prefs.edit().putString("proscan_login_password", val).apply();
+                    }
+                    if (webView != null) {
+                        String qPw = JSONObject.quote(val);
+                        webView.evaluateJavascript(
+                                "(function(){try{"
+                                        + "var lp=document.getElementById('proscan-login-panel');if(lp)lp.hidden=true;"
+                                        + "window.__savedProscanLoginPw=" + qPw + ";"
+                                        + "var ai1=document.getElementById('input1'),ai2=document.getElementById('input2');"
+                                        + "if(ai1&&ai2){"
+                                        + "  ai1.value=" + qPw + ";"
+                                        + "  ai1.dispatchEvent(new Event('input',{bubbles:true}));"
+                                        + "  ai1.dispatchEvent(new Event('change',{bubbles:true}));"
+                                        + "  ai2.click();"
+                                        + "} else {"
+                                        + "  var pIn=document.getElementById('proscan-password'),fEl=document.getElementById('proscan-login-form');"
+                                        + "  if(pIn)pIn.value=" + qPw + ";"
+                                        + "  if(fEl)fEl.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));"
+                                        + "}"
+                                        + "}catch(e){}})();",
+                                null
+                        );
+                    }
+                })
+                .setNegativeButton("Cancel", (d, w) -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("try{var lp=document.getElementById('proscan-login-panel');if(lp)lp.hidden=true;}catch(e){}", null);
+                    }
+                })
+                .show();
     }
 
     private void showBothSystemBarsNow() {
@@ -5398,9 +5463,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("          var origOut = document.getElementById('input3'); if (origOut) origOut.click();\n");
         js.append("          var p = document.getElementById('proscan-login-panel'); if (p) p.hidden = true;\n");
         js.append("        } else {\n");
-        js.append("          var p = document.getElementById('proscan-login-panel'); var pw = document.getElementById('proscan-password');\n");
-        js.append("          if (pw && !pw.value && window.__savedProscanLoginPw) pw.value = window.__savedProscanLoginPw;\n");
-        js.append("          if (p) p.hidden = false; if (pw) pw.focus();\n");
+        js.append("          if (window.AndroidApp && window.AndroidApp.isTvDevice && window.AndroidApp.isTvDevice() && window.AndroidApp.openNativeLoginDialog) {\n");
+        js.append("            window.AndroidApp.openNativeLoginDialog();\n");
+        js.append("          } else {\n");
+        js.append("            var p = document.getElementById('proscan-login-panel'); var pw = document.getElementById('proscan-password');\n");
+        js.append("            if (pw && !pw.value && window.__savedProscanLoginPw) pw.value = window.__savedProscanLoginPw;\n");
+        js.append("            if (p) p.hidden = false; if (pw) pw.focus();\n");
+        js.append("          }\n");
         js.append("        }\n");
         js.append("      });\n");
         js.append("      try {\n");
@@ -9223,8 +9292,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                 + "window.addEventListener('resize',function(){if(window.__tvFocusEl)syncRing(window.__tvFocusEl,false);});"
                 + "window.__onTvRemoteKey=function(act){"
                 + "  try{"
-                + "    var root=document.getElementById('custom-scanner-ui')||document.body;"
-                + "    var all=Array.prototype.slice.call(root.querySelectorAll('button,input[type=\"button\"],input[type=\"submit\"],[role=\"button\"]'));"
+                + "    var modalIds=['proscan-login-panel','proscan-brand-panel','proscan-manual-panel'];"
+                + "    var activeModal=null;"
+                + "    for(var mi=0;mi<modalIds.length;mi++){var me=document.getElementById(modalIds[mi]);if(me&&!me.hidden){activeModal=me;break;}}"
+                + "    if(activeModal&&activeModal.id==='proscan-login-panel'&&window.AndroidApp&&window.AndroidApp.openNativeLoginDialog){"
+                + "      activeModal.hidden=true;window.AndroidApp.openNativeLoginDialog();return;"
+                + "    }"
+                + "    var root=activeModal||document.getElementById('custom-scanner-ui')||document.body;"
+                + "    var all=Array.prototype.slice.call(root.querySelectorAll('button,input[type=\"button\"],input[type=\"submit\"],input[type=\"password\"],input[type=\"text\"],[role=\"button\"]'));"
                 + "    var vis=all.filter(function(el){"
                 + "      if(!el||el.disabled)return false;"
                 + "      var cs=getComputedStyle(el);"
