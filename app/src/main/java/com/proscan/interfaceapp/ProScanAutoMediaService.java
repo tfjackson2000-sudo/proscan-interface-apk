@@ -194,6 +194,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     private volatile boolean autoHasAudioFocus = false;
     private volatile boolean autoDuckedByNav = false;
     private volatile boolean autoMutedByTransientLoss = false;
+    private volatile boolean userInteractedInAutoSession = false;
     private final AudioManager.OnAudioFocusChangeListener autoFocusListener = new AudioManager.OnAudioFocusChangeListener() {
         @Override
         public void onAudioFocusChange(int focusChange) {
@@ -320,6 +321,20 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         final ProScanAutoMediaService inst = sInstance;
         if (inst == null || !inst.headlessScannerAudioOn) return;
         inst.mainHandler.post(() -> inst.stopHeadlessScannerAudio(false));
+    }
+
+    public static void stopAllAudioFromExternal() {
+        final ProScanAutoMediaService inst = sInstance;
+        if (inst == null) return;
+        inst.mainHandler.post(() -> {
+            inst.stopArchivePlayback(false);
+            inst.stopHeadlessScannerAudio(false);
+            inst.abandonAutoAudioFocus();
+            inst.updateSessionDisplay("ProScan Paused", "Tap Profiles, Radio, or Scanner", false, "scan");
+            inst.notifyChildrenChanged(TAB_SCANNER);
+            inst.notifyChildrenChanged(TAB_PROFILES);
+            inst.notifyChildrenChanged(TAB_RADIO);
+        });
     }
 
     private boolean isEffectiveScannerSoundOn() {
@@ -1796,6 +1811,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         public void onPlay() {
             if (playingArchiveMode && archivePlayer != null) {
                 try {
+                    requestAutoAudioFocus();
                     archivePlayer.start();
                     updateSessionDisplay(lastTitle, lastSubtitle, true, "rx");
                     return;
@@ -1805,6 +1821,11 @@ public class ProScanAutoMediaService extends MediaBrowserService {
                 updateSessionDisplay("Radio: " + MainActivity.PriorityRadioEngine.getActiveStationName(),
                         headlessScannerAudioOn ? "Auto-Duck Active • Direct Scanner ON" : "Auto-Duck Active • ProScan",
                         true, "radio");
+                return;
+            }
+            // Never auto-start radio when Android Auto fires an unsolicited onPlay() on car connect!
+            if (!userInteractedInAutoSession) {
+                updateSessionDisplay("UBCD260DN ProScan", "Tap Radio, Profiles, or Scanner to start", false, "scan");
                 return;
             }
             String lastUrl = MainActivity.PriorityRadioEngine.getActiveStationUrl();
@@ -1901,6 +1922,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
         @Override
         public void onPlayFromMediaId(String mediaId, Bundle extras) {
             if (mediaId == null) return;
+            userInteractedInAutoSession = true;
 
             if (mediaId.startsWith("radio_idx:")) {
                 try {
@@ -2024,6 +2046,7 @@ public class ProScanAutoMediaService extends MediaBrowserService {
 
         @Override
         public void onCustomAction(String action, Bundle extras) {
+            userInteractedInAutoSession = true;
             if (CUSTOM_HOLD.equals(action)) {
                 if (MainActivity.executeAutoScannerAction(ProScanAutoMediaService.this, "scanner_hold")) {
                     updateSessionDisplay("Scanner: HOLD / RESUME", lastSubtitle, lastPlaying, "scan");

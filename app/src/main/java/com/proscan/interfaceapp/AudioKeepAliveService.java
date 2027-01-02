@@ -5,9 +5,11 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.graphics.drawable.Icon;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
@@ -22,6 +24,7 @@ import android.view.KeyEvent;
 public class AudioKeepAliveService extends Service {
 
     public static final String ACT_PLAY_PAUSE = "com.proscan.interfaceapp.ACT_PLAY_PAUSE";
+    public static final String ACT_PAUSE_STOP = "com.proscan.interfaceapp.ACT_PAUSE_STOP";
     public static final String ACT_BT_TAP = "com.proscan.interfaceapp.ACT_BT_TAP";
     public static final String ACT_NEXT = "com.proscan.interfaceapp.ACT_NEXT";
     public static final String ACT_PREV = "com.proscan.interfaceapp.ACT_PREV";
@@ -103,18 +106,26 @@ public class AudioKeepAliveService extends Service {
                     public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
                         if (mediaButtonIntent != null) {
                             KeyEvent ke = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
-                            if (ke != null) {
+                            if (ke != null && ke.getAction() == KeyEvent.ACTION_DOWN && ke.getRepeatCount() == 0) {
                                 int code = ke.getKeyCode();
-                                boolean isBtControlKey = (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                                        || code == KeyEvent.KEYCODE_HEADSETHOOK
-                                        || code == KeyEvent.KEYCODE_MEDIA_PLAY
-                                        || code == KeyEvent.KEYCODE_MEDIA_PAUSE
-                                        || code == KeyEvent.KEYCODE_MEDIA_NEXT
-                                        || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS);
-                                if (isBtControlKey) {
-                                    if (ke.getAction() == KeyEvent.ACTION_DOWN && ke.getRepeatCount() == 0) {
-                                        dispatchControlAction(ACT_BT_TAP);
+                                // Pause / Stop MUST always stop playback cleanly (never trigger radio toggle!)
+                                if (code == KeyEvent.KEYCODE_MEDIA_PAUSE || code == KeyEvent.KEYCODE_MEDIA_STOP) {
+                                    stopAllPlaybackFromNotification();
+                                    return true;
+                                }
+                                // Ignore unsolicited KEYCODE_MEDIA_PLAY sent automatically by car Bluetooth / AA on connect
+                                if (code == KeyEvent.KEYCODE_MEDIA_PLAY) {
+                                    if (curPlaying) {
+                                        dispatchControlAction(ACT_PLAY_PAUSE);
                                     }
+                                    return true;
+                                }
+                                // Earbud single/double tap (HEADSETHOOK / MEDIA_PLAY_PAUSE) and Next/Prev
+                                if (code == KeyEvent.KEYCODE_HEADSETHOOK
+                                        || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                                        || code == KeyEvent.KEYCODE_MEDIA_NEXT
+                                        || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
+                                    dispatchControlAction(ACT_BT_TAP);
                                     return true;
                                 }
                             }
@@ -124,22 +135,38 @@ public class AudioKeepAliveService extends Service {
 
                     @Override
                     public void onPlay() {
-                        dispatchControlAction(ACT_BT_TAP);
+                        // Never auto-start radio on unsolicited car Bluetooth / Android Auto connect
+                        if (MainActivity.PriorityRadioEngine.isRadioPlaying() || MainActivity.isScannerSoundOn()) {
+                            return;
+                        }
+                        try {
+                            UiModeManager um = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+                            if (um != null && um.getCurrentModeType() == Configuration.UI_MODE_TYPE_CAR) {
+                                return;
+                            }
+                        } catch (Exception ignored) {}
+                        dispatchControlAction(ACT_PLAY_PAUSE);
                     }
 
                     @Override
                     public void onPause() {
-                        dispatchControlAction(ACT_BT_TAP);
+                        // Notification dropdown Pause button MUST immediately pause/stop playback
+                        stopAllPlaybackFromNotification();
+                    }
+
+                    @Override
+                    public void onStop() {
+                        stopAllPlaybackFromNotification();
                     }
 
                     @Override
                     public void onSkipToNext() {
-                        dispatchControlAction(ACT_BT_TAP);
+                        dispatchControlAction(ACT_NEXT);
                     }
 
                     @Override
                     public void onSkipToPrevious() {
-                        dispatchControlAction(ACT_BT_TAP);
+                        dispatchControlAction(ACT_PREV);
                     }
 
                     @Override
@@ -155,6 +182,23 @@ public class AudioKeepAliveService extends Service {
                 mediaSession.setActive(true);
             }
         } catch (Exception ignored) {}
+    }
+
+    private void stopAllPlaybackFromNotification() {
+        try {
+            MainActivity.PriorityRadioEngine.pauseForAudioFocusLoss();
+            MainActivity.PriorityRadioEngine.notifyStationChanged(
+                    MainActivity.PriorityRadioEngine.getActiveStationUrl(),
+                    MainActivity.PriorityRadioEngine.getActiveStationName(),
+                    false,
+                    "notif_pause"
+            );
+        } catch (Exception ignored) {}
+        try {
+            ProScanAutoMediaService.stopAllAudioFromExternal();
+        } catch (Exception ignored) {}
+        dispatchControlAction(ACT_PAUSE_STOP);
+        applyMetadataAndNotify("ProScan Paused", "Tap Play or open app to resume", false, curDuckOn);
     }
 
     private void updateMediaSessionState() {
@@ -237,7 +281,7 @@ public class AudioKeepAliveService extends Service {
         builder.addAction(new Notification.Action.Builder(
                 Icon.createWithResource(this, playPauseIcon),
                 playPauseLabel,
-                buildServiceActionIntent(ACT_PLAY_PAUSE, 202)
+                buildServiceActionIntent(curPlaying ? ACT_PAUSE_STOP : ACT_PLAY_PAUSE, 202)
         ).build());
         builder.addAction(new Notification.Action.Builder(
                 Icon.createWithResource(this, android.R.drawable.ic_media_next),
@@ -284,7 +328,9 @@ public class AudioKeepAliveService extends Service {
         createChannelIfNeeded();
         if (intent != null && intent.getAction() != null) {
             String act = intent.getAction();
-            if (ACT_PLAY_PAUSE.equals(act)
+            if (ACT_PAUSE_STOP.equals(act)) {
+                stopAllPlaybackFromNotification();
+            } else if (ACT_PLAY_PAUSE.equals(act)
                     || ACT_NEXT.equals(act)
                     || ACT_PREV.equals(act)
                     || ACT_TOGGLE_DUCK.equals(act)
