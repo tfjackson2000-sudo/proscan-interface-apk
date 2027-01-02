@@ -2130,7 +2130,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         } catch (Exception ignored) {}
 
-        userWakeLockEnabled = prefs.getBoolean("wake_lock_on", true);
+        userWakeLockEnabled = isTelevisionDevice() || prefs.getBoolean("wake_lock_on", true);
         if (userWakeLockEnabled) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             webView.setKeepScreenOn(true);
@@ -3448,7 +3448,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 ed.putString("proscan_login_password", root.optString("proscan_login_password", ""));
             }
             if (root.has("wake_lock_on")) {
-                userWakeLockEnabled = root.optBoolean("wake_lock_on", true);
+                userWakeLockEnabled = isTelevisionDevice() || root.optBoolean("wake_lock_on", true);
                 ed.putBoolean("wake_lock_on", userWakeLockEnabled);
                 if (userWakeLockEnabled) {
                     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -4654,6 +4654,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         js.append("        '}' +\n");
         /* Firestick / TV-only balanced button sizing (Lite + Non-Lite) & clean zero-effect display */
         js.append("        'html[data-tv-device=\"true\"] .scanner-display::before, html[data-tv-device=\"true\"] .scanner-display::after, html[data-tv-device=\"true\"] #custom-scanner-ui::after{display:none!important;opacity:0!important;content:none!important;}' +\n");
+        js.append("        'html[data-tv-device=\"true\"] #btn-wake-toggle, html[data-tv-device=\"true\"] #btn-hardware-min, html[data-tv-device=\"true\"] #scanner-bat-hud{display:none!important;}' +\n");
         js.append("        'html[data-tv-device=\"true\"] .scanner-display{filter:none!important;}' +\n");
         js.append("        'html[data-tv-device=\"true\"] #custom-scanner-ui{display:grid!important;grid-template-columns:1.08fr 1fr!important;grid-template-rows:auto 1fr!important;gap:6px 12px!important;padding:10px 14px!important;height:100%!important;overflow:hidden!important;}' +\n");
         js.append("        'html[data-tv-device=\"true\"] .scanner-display, html[data-tv-device=\"true\"][data-scanner-lite=\"true\"] .scanner-display, html[data-tv-device=\"true\"][data-scanner-lite=\"true\"][data-fullscreen-skin=\"true\"] .scanner-display, html[data-tv-device=\"true\"][data-scanner-lite=\"true\"][data-skin^=\"fs-\"] .scanner-display{grid-column:1!important;grid-row:1 / span 2!important;height:100%!important;min-height:0!important;flex:none!important;}' +\n");
