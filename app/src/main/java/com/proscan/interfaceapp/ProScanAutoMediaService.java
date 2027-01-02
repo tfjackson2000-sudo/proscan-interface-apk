@@ -193,6 +193,8 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     private volatile boolean userInteractedInAutoSession = false;
     private volatile boolean lastRootWasForegroundBrowse = false;
     private volatile boolean autoLaunchAllTriggered = false;
+    private volatile boolean disconnectRevertStarted = false;
+    private final Runnable delayedDisconnectRevertRunnable = this::triggerDisconnectRevertToAwayIfNeeded;
 
     public static boolean isAnyAutoAudioActive() {
         ProScanAutoMediaService inst = sInstance;
@@ -322,7 +324,24 @@ public class ProScanAutoMediaService extends MediaBrowserService {
     }
 
     @Override
+    public boolean onUnbind(Intent intent) {
+        if (autoLaunchAllTriggered || userInteractedInAutoSession) {
+            mainHandler.removeCallbacks(delayedDisconnectRevertRunnable);
+            mainHandler.postDelayed(delayedDisconnectRevertRunnable, 2500L);
+        }
+        return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onRebind(Intent intent) {
+        mainHandler.removeCallbacks(delayedDisconnectRevertRunnable);
+        super.onRebind(intent);
+    }
+
+    @Override
     public void onDestroy() {
+        mainHandler.removeCallbacks(delayedDisconnectRevertRunnable);
+        triggerDisconnectRevertToAwayIfNeeded();
         sInstance = null;
         stopHeadlessScannerAudio(false);
         stopArchivePlayback(false);
@@ -342,10 +361,14 @@ public class ProScanAutoMediaService extends MediaBrowserService {
 
     @Override
     public BrowserRoot onGetRoot(String clientPackageName, int clientUid, Bundle rootHints) {
+        mainHandler.removeCallbacks(delayedDisconnectRevertRunnable);
         boolean isBgHint = rootHints != null
                 && (rootHints.getBoolean("android.service.media.extra.RECENT", false)
                 || rootHints.getBoolean("android.service.media.extra.SUGGESTED", false));
         lastRootWasForegroundBrowse = !isBgHint;
+        if (lastRootWasForegroundBrowse) {
+            disconnectRevertStarted = false;
+        }
         Bundle extras = new Bundle();
         extras.putBoolean(CONTENT_STYLE_SUPPORTED, true);
         extras.putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST);
@@ -380,6 +403,162 @@ public class ProScanAutoMediaService extends MediaBrowserService {
             }
         }
         return new String[]{"ALL BANKS", "1,2,3,4,5,6,7,8,9,0"};
+    }
+
+    private String[] findAwayBanksProfile() {
+        try {
+            String rawBp = prefs != null ? prefs.getString("bank_profiles_json", "") : "";
+            if ((rawBp == null || rawBp.trim().isEmpty()) && prefs != null) {
+                JSONObject shared = new JSONObject(prefs.getString("shared_web_storage", "{}"));
+                rawBp = shared.optString("proscan_bank_profiles_v1", "");
+            }
+            if (rawBp != null && !rawBp.trim().isEmpty()) {
+                JSONObject bpObj = new JSONObject(rawBp);
+                JSONArray ps = bpObj.optJSONArray("profiles");
+                if (ps != null) {
+                    String[] fallbackAwayId = null;
+                    for (int i = 0; i < ps.length(); i++) {
+                        JSONObject p = ps.optJSONObject(i);
+                        if (p == null) continue;
+                        String pId = p.optString("id", "").trim().toLowerCase(Locale.ROOT);
+                        String pName = p.optString("name", "").trim();
+                        String nmLow = pName.toLowerCase(Locale.ROOT);
+                        JSONArray bArr = p.optJSONArray("banks");
+                        if (pName.isEmpty() || bArr == null) continue;
+                        StringBuilder csv = new StringBuilder();
+                        for (int j = 0; j < bArr.length(); j++) {
+                            String b = bArr.optString(j, "").trim();
+                            if (BANK_BUTTONS.containsKey(b)) {
+                                if (csv.length() > 0) csv.append(",");
+                                csv.append(b);
+                            }
+                        }
+                        if (csv.length() == 0) continue;
+                        if (nmLow.contains("away")) {
+                            return new String[]{pName, csv.toString()};
+                        }
+                        if ("away".equals(pId) && fallbackAwayId == null) {
+                            fallbackAwayId = new String[]{pName, csv.toString()};
+                        }
+                    }
+                    if (fallbackAwayId != null) return fallbackAwayId;
+                }
+            }
+        } catch (Exception ignored) {}
+        List<String[]> profiles = loadBankProfiles();
+        for (String[] p : profiles) {
+            if (p != null && p.length >= 2 && p[0] != null && p[0].toLowerCase(Locale.ROOT).contains("away")) {
+                return p;
+            }
+        }
+        return new String[]{"AWAY / REC", "6,7,8,9,0"};
+    }
+
+    private void triggerDisconnectRevertToAwayIfNeeded() {
+        if (!autoLaunchAllTriggered && !userInteractedInAutoSession) return;
+        if (disconnectRevertStarted) return;
+        disconnectRevertStarted = true;
+
+        final String[] awayProf = findAwayBanksProfile();
+        final String awayName = awayProf[0];
+        final String awayCsv = awayProf[1];
+        if (awayCsv == null || awayCsv.trim().isEmpty()) return;
+
+        // If MainActivity is alive in memory, delegate to its WebView profile switcher + SCAN
+        if (MainActivity.applyBankProfileFromAuto(awayCsv, awayName)) {
+            mainHandler.postDelayed(() -> MainActivity.executeAutoScannerAction(getApplicationContext(), "scanner_scan"), 900L);
+            return;
+        }
+
+        // Headless standalone thread so cmdExec.shutdownNow() in onDestroy() never interrupts the switch
+        final Context appCtx = getApplicationContext();
+        final String cachedBaseSnap = cachedProScanBaseUrl;
+        final String localNormSnap = normalizeBaseUrl(prefs != null ? prefs.getString("local_url", "") : "");
+        final String tsNormSnap = normalizeBaseUrl(prefs != null ? prefs.getString("tailscale_url", "") : "");
+        final String activeNormSnap = normalizeBaseUrl(MainActivity.getActiveServerUrlStatic(prefs));
+
+        Thread revertThread = new Thread(() -> {
+            android.os.PowerManager.WakeLock wl = null;
+            try {
+                android.os.PowerManager pm = (android.os.PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wl = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ProScan:AutoAwayRevert");
+                    wl.acquire(20_000L);
+                }
+
+                // Wait briefly if another bank switch was mid-flight
+                for (int w = 0; w < 20 && bankProfileBusy; w++) {
+                    try { Thread.sleep(200L); } catch (InterruptedException ignored) { break; }
+                }
+
+                List<String> candidates = new ArrayList<>();
+                if (cachedBaseSnap != null && !cachedBaseSnap.isEmpty()) candidates.add(cachedBaseSnap);
+                if (!localNormSnap.isEmpty() && !candidates.contains(localNormSnap)) candidates.add(localNormSnap);
+                if (!tsNormSnap.isEmpty() && !candidates.contains(tsNormSnap)) candidates.add(tsNormSnap);
+                if (!activeNormSnap.isEmpty() && !candidates.contains(activeNormSnap)) candidates.add(activeNormSnap);
+
+                String base = "";
+                for (String cUrl : candidates) {
+                    if (probeProScanUrl(cUrl, 2000)) {
+                        base = cUrl;
+                        break;
+                    }
+                }
+                if (base.isEmpty()) return;
+
+                ensureProScanLoggedIn(base, false);
+
+                Set<String> targetSet = new HashSet<>();
+                for (String part : awayCsv.split(",")) {
+                    String t = part.trim();
+                    if (BANK_BUTTONS.containsKey(t)) targetSet.add(t);
+                }
+                if (targetSet.isEmpty()) return;
+
+                for (int pass = 0; pass < 2; pass++) {
+                    ensureScanningModeDirect(base);
+                    Map<String, Boolean> curMap = readLiveBanksStableDirect(base);
+                    if (curMap == null) break;
+
+                    List<String[]> ops = new ArrayList<>();
+                    for (String bk : BANK_ORDER) {
+                        boolean cur = Boolean.TRUE.equals(curMap.get(bk));
+                        boolean des = targetSet.contains(bk);
+                        if (!cur && des) ops.add(new String[]{bk, "1"});
+                    }
+                    for (String bk : BANK_ORDER) {
+                        boolean cur = Boolean.TRUE.equals(curMap.get(bk));
+                        boolean des = targetSet.contains(bk);
+                        if (cur && !des) ops.add(new String[]{bk, "0"});
+                    }
+                    if (ops.isEmpty()) break;
+
+                    for (String[] op : ops) {
+                        String bk = op[0];
+                        boolean wantOn = "1".equals(op[1]);
+                        String btn = BANK_BUTTONS.get(bk);
+                        for (int retry = 0; retry < 3; retry++) {
+                            ensureScanningModeDirect(base);
+                            sendProScanButtonDirect(base, btn);
+                            if (waitBankFlipConfirmedDirect(base, bk, wantOn)) {
+                                break;
+                            }
+                        }
+                    }
+                    if (pass == 0) {
+                        try { Thread.sleep(250L); } catch (InterruptedException ignored) {}
+                    }
+                }
+                ensureScanningModeDirect(base);
+            } catch (Exception ignored) {
+            } finally {
+                if (wl != null) {
+                    try { if (wl.isHeld()) wl.release(); } catch (Exception ignored) {}
+                }
+            }
+        }, "ProScanAutoAwayRevert");
+        revertThread.setDaemon(false);
+        revertThread.start();
     }
 
     private void maybeAutoLaunchAllProfileAndScan() {
