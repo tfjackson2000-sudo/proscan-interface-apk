@@ -43,6 +43,7 @@ import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.text.InputType;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -4964,6 +4965,126 @@ public class PlayerActivity extends Activity implements SensorEventListener {
         if (playerWeb != null) {
             playerWeb.evaluateJavascript("if(window.markCurrentListAsVisited)window.markCurrentListAsVisited();", null);
         }
+    }
+
+    private String buildPlayerTvNavJs() {
+        return "(function(){"
+                + "if(typeof window.__onPlayerTvKey==='function')return;"
+                + "function ensureRing(){"
+                + "  var host=document.body||document.documentElement;"
+                + "  if(!host)return null;"
+                + "  var ring=document.getElementById('tv-focus-ring');"
+                + "  if(!ring){"
+                + "    ring=document.createElement('div');"
+                + "    ring.id='tv-focus-ring';"
+                + "    ring.style.cssText='position:fixed;display:none;pointer-events:none;z-index:2147483647;border:4px solid #38bdf8;border-radius:10px;box-shadow:0 0 22px rgba(56,189,248,0.98),inset 0 0 0 2px #facc15;transition:all 80ms ease-out;box-sizing:border-box;';"
+                + "    var lbl=document.createElement('div');"
+                + "    lbl.id='tv-focus-lbl';"
+                + "    lbl.style.cssText='position:absolute;left:50%;top:-26px;transform:translateX(-50%);background:#0284c7;color:#fff;font:900 12px/1.2 sans-serif;padding:3px 9px;border-radius:6px;white-space:nowrap;border:1.5px solid #facc15;box-shadow:0 4px 12px rgba(0,0,0,0.85);';"
+                + "    ring.appendChild(lbl);"
+                + "    host.appendChild(ring);"
+                + "  }"
+                + "  return ring;"
+                + "}"
+                + "window.__tvFocusEl=null;"
+                + "function syncRing(el,flash){"
+                + "  var rEl=ensureRing(),lEl=document.getElementById('tv-focus-lbl');"
+                + "  if(!rEl)return;"
+                + "  if(!el){rEl.style.display='none';return;}"
+                + "  var r=el.getBoundingClientRect();"
+                + "  if(r.width<6||r.height<6){rEl.style.display='none';return;}"
+                + "  rEl.style.display='block';"
+                + "  rEl.style.left=(r.left-3)+'px';"
+                + "  rEl.style.top=(r.top-3)+'px';"
+                + "  rEl.style.width=(r.width+6)+'px';"
+                + "  rEl.style.height=(r.height+6)+'px';"
+                + "  rEl.style.borderColor=flash?'#22c55e':'#38bdf8';"
+                + "  if(lEl){"
+                + "    var t=(el.innerText||el.value||el.title||el.id||'ITEM').replace(/\\s+/g,' ').trim().slice(0,22);"
+                + "    lEl.textContent='▶ '+(t||'SELECT');"
+                + "    lEl.style.top=(r.top<36)?(r.height+8)+'px':'-26px';"
+                + "  }"
+                + "}"
+                + "window.addEventListener('scroll',function(){if(window.__tvFocusEl)syncRing(window.__tvFocusEl,false);},true);"
+                + "window.__onPlayerTvKey=function(act){"
+                + "  try{"
+                + "    var all=Array.prototype.slice.call(document.querySelectorAll('button,select,.track-item,.radio-card,.btn,[role=\"button\"]'));"
+                + "    var vis=all.filter(function(el){"
+                + "      if(!el||el.disabled)return false;"
+                + "      var cs=getComputedStyle(el);"
+                + "      if(cs.display==='none'||cs.visibility==='hidden'||parseFloat(cs.opacity)<0.05)return false;"
+                + "      var r=el.getBoundingClientRect();"
+                + "      return r.width>10&&r.height>10&&r.bottom>0&&r.right>0;"
+                + "    });"
+                + "    if(!vis.length)return;"
+                + "    var cur=window.__tvFocusEl;"
+                + "    if(!cur||vis.indexOf(cur)===-1)cur=null;"
+                + "    function setFocus(el){"
+                + "      window.__tvFocusEl=el;"
+                + "      if(el){try{el.scrollIntoView({block:'nearest',inline:'nearest'});}catch(e){} syncRing(el,false);}"
+                + "    }"
+                + "    if(act==='ok'){"
+                + "      if(!cur){setFocus(vis[0]);return;}"
+                + "      syncRing(cur,true);"
+                + "      setTimeout(function(){syncRing(cur,false);},200);"
+                + "      try{cur.click();}catch(e){}"
+                + "      return;"
+                + "    }"
+                + "    if(!cur){setFocus(vis[0]);return;}"
+                + "    var cr=cur.getBoundingClientRect(),cx=cr.left+cr.width/2,cy=cr.top+cr.height/2;"
+                + "    var best=null,bestScore=1e12;"
+                + "    for(var i=0;i<vis.length;i++){"
+                + "      var el=vis[i];if(el===cur)continue;"
+                + "      var r=el.getBoundingClientRect(),ex=r.left+r.width/2,ey=r.top+r.height/2;"
+                + "      var dx=ex-cx,dy=ey-cy,primary=0,cross=0;"
+                + "      if(act==='right'){if(dx<=6)continue;primary=dx;cross=Math.abs(dy);}"
+                + "      else if(act==='left'){if(dx>=-6)continue;primary=-dx;cross=Math.abs(dy);}"
+                + "      else if(act==='down'){if(dy<=6)continue;primary=dy;cross=Math.abs(dx);}"
+                + "      else if(act==='up'){if(dy>=-6)continue;primary=-dy;cross=Math.abs(dx);}"
+                + "      else continue;"
+                + "      var sc=primary+cross*2.4;"
+                + "      if(sc<bestScore){bestScore=sc;best=el;}"
+                + "    }"
+                + "    if(!best){"
+                + "      var idx=vis.indexOf(cur),step=(act==='right'||act==='down')?1:-1;"
+                + "      best=vis[(idx+step+vis.length)%vis.length];"
+                + "    }"
+                + "    if(best)setFocus(best);"
+                + "  }catch(e){}"
+                + "};"
+                + "})();";
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null) {
+            int code = event.getKeyCode();
+            int action = event.getAction();
+            boolean isDpad = (code == KeyEvent.KEYCODE_DPAD_LEFT
+                    || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                    || code == KeyEvent.KEYCODE_DPAD_UP
+                    || code == KeyEvent.KEYCODE_DPAD_DOWN
+                    || code == KeyEvent.KEYCODE_DPAD_CENTER);
+            if (code == KeyEvent.KEYCODE_MENU) {
+                if (action == KeyEvent.ACTION_DOWN) MainActivity.openToolsMenuFromExternal(this);
+                return true;
+            }
+            if (isDpad && playerWeb != null) {
+                if (action == KeyEvent.ACTION_UP) return true;
+                if (action == KeyEvent.ACTION_DOWN) {
+                    String act = code == KeyEvent.KEYCODE_DPAD_LEFT ? "left"
+                            : code == KeyEvent.KEYCODE_DPAD_RIGHT ? "right"
+                            : code == KeyEvent.KEYCODE_DPAD_UP ? "up"
+                            : code == KeyEvent.KEYCODE_DPAD_DOWN ? "down" : "ok";
+                    String js = buildPlayerTvNavJs()
+                            + "try{if(typeof window.__onPlayerTvKey==='function')window.__onPlayerTvKey("
+                            + JSONObject.quote(act) + ");}catch(e){}";
+                    playerWeb.evaluateJavascript(js, null);
+                    return true;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
